@@ -1,6 +1,9 @@
 *.pkl
 *.out
 *.err
-data/
-__pycache__/
-.ipynb_checkpoints/
+data/*
+__pycache__/*
+.ipynb_checkpoints/*
+.vscode/*
+*.pdf
+*.pyc

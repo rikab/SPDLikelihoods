@@ -183,7 +183,7 @@ def main():
         pickle.dump(payload, f)
     print(f"Saved {outpath}")
 
-
+    # save the per-toy learned BDT weights and member-0 loss curves
     if save_bdt_weights and bdt_weight_log:
         n_est = hyperparams_dict["n_estimators"]
         def pad_loss(curve):

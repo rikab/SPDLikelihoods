@@ -1,42 +1,45 @@
-# grid definition for the (B, mu) scan, shared by scan_jobs / merge_shards / scan_progress
 import os
-
 import numpy as np
 
 
-# feature models, each at its own separation C
+# toy models
 MODES = ["gaussian", "binary", "rayleigh"]
 
-# separation C per mode for this run; tagged into every filename so runs at different C coexist
+# separation C per mode for this run
 MODE_C = {"gaussian": 2.0, "binary": 10.0, "rayleigh": 1.2}
 
-# added to every seed so this run's random stream is independent of earlier runs
+# added to every seed, change per run
 SEED_OFFSET = 851372940
 
 # SR background totals
-BACKGROUNDS = [10.0, 100.0, 1000.0, 10000.0] # grid ok
+BACKGROUNDS = [10.0, 100.0, 1000.0, 10000.0] 
 
-# signal fraction mu = S/(S+B): null plus three points per decade, 1e-3 to ~0.46
-MUS = [0.0] + [float(m) for m in np.logspace(-3, -1 / 3, 9)] # grid ok
+# signal fraction mu = S/(S+B)
+MUS = [0.0] + [float(m) for m in np.logspace(-3, -1 / 3, 9)] 
 
-# toys: the null carries the calibration, so it gets five times the statistics
+# toys
 NTOYS_NULL = 5000
 NTOYS_SIGNAL = 1000
 
-# toys per job, chosen so the longest shard is well under an hour at B=1000
-SHARD_TOYS = 500
-
-# fit and geometry settings, fixed across the scan
+# fit and bin settings
 KMODE = "fixed"
 N_LAMBDA = 0
 N_KAPPA = 0
 N_BINS = 501
 N_SR_BINS = 5
-RRM_NOISE = 0.001
-FPR_GRID = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 0.5] # grid ok
+RRM_NOISE = 0.001 # deprecated
+FPR_GRID = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 0.5] 
 
+# output directories
 DATA_ROOT = "data"
 
+# toys per job
+SHARD_TOYS = 500
+
+
+# ##############################################
+# ########## CPU AND COMPUTE SETTINGS ##########
+# ##############################################
 
 # toys for one mu point
 def ntoys_for(mu):

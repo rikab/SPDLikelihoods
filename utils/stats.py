@@ -281,3 +281,88 @@ def Theta(x):
 def ReLU(x):
 
     return x * Theta(x)
+
+
+
+def curve_fit_m_inv(
+    data, # in the pre-processed space
+    weights, 
+    SR_LEFT, # in the pre-processed space
+    SR_RIGHT, # in the pre-processed space
+    SB_LEFT, # in the pre-processed space
+    SB_RIGHT, # in the pre-processed space
+    bin_width,
+    method="SLSQP", 
+    N_lambda=0, 
+    N_kappa=0
+):
+
+    # set up binning
+    N_SB_RIGHT_BINS = int((SB_RIGHT - SR_RIGHT) / bin_width)
+    N_BINS_TOTAL = N_SB_RIGHT_BINS + N_SB_RIGHT_BINS 
+    bin_SB_left = np.linspace(SB_LEFT, SR_LEFT, N_SB_RIGHT_BINS+1)
+    bins_SB_right = np.linspace(SR_RIGHT, SB_RIGHT, N_SB_RIGHT_BINS+1)
+    bins = np.concatenate([bin_SB_left, bins_SB_right])
+    bin_centers = 0.5*np.concatenate([bin_SB_left[1:] + bin_SB_left[:-1], bins_SB_right[1:] + bins_SB_right[:-1]])
+    counts = np.concatenate([np.histogram(data, bins=bin_SB_left)[0],np.histogram(data, bins=bins_SB_right)[0]])
+    null_x0 = (np.mean(counts),0,0,0,0,0,0,0,0,0,0) # todo don't hardcode this
+    
+    middle_bin_indices = []
+    middle_bin_centers = []
+    middle_bin_edges = []
+
+    bin_info = {'n_bins': N_BINS_TOTAL, 'n_sr_bins': 0, 'bins': bins, 'bin_centers': bin_centers, 'middle_bin_indices': middle_bin_indices, 'middle_bin_centers': middle_bin_centers, 'middle_bin_edges': middle_bin_edges}
+        
+    
+
+
+    n_lam = N_lambda + 1
+    n_alp = 1
+
+    bin_centers = bin_info["bin_centers"]
+    bins = bin_info["bins"]
+    middle_bin_indices = bin_info["middle_bin_indices"]
+    middle_bin_edges = bin_info["middle_bin_edges"]
+
+    if null_x0 is None:
+        null_x0 = (0, 1)
+    kappa_pin = 1.0
+
+    # Initial guess: constant polynomial, lambda seeded from null_x0, kappa pinned
+    lambda_x0 = [null_x0[0]] + [0.0] * N_lambda
+    kappa_x0 = [kappa_pin] + [0.0] * N_kappa
+    x0_null = lambda_x0 + kappa_x0
+
+    # Bounds. kappa is pinned by equal bounds, fixed kmode drops the trailing k
+    lambda_bounds = [(0.0, None)] + [(None, None)] * N_lambda
+    kappa_bounds = [(kappa_pin, kappa_pin)] + [(0.0, 0.0)] * N_kappa
+    null_bounds = lambda_bounds + kappa_bounds
+
+    # Minimizer options
+    if method == "SLSQP":
+        opts = {"ftol": 1e-12, "maxiter": 20000}
+
+        # Positivity constraint: polynomial >= 0 at all bins
+        A_lambda = legendre_basis(n_lam, bin_centers)
+        A_kappa = legendre_basis(n_alp, bin_centers)
+
+        # one trailing zero column for the profiled null k
+        n_extra_null = 0
+        C_lambda_null = np.hstack([A_lambda, np.zeros((len(bin_centers), n_alp))])
+        C_kappa_null = np.hstack([np.zeros((len(bin_centers), n_lam)), A_kappa, np.zeros((len(bin_centers), n_extra_null))])
+        C_null = np.vstack([C_lambda_null, C_kappa_null])
+
+
+        null_kw = dict(bounds=null_bounds, constraints=LinearConstraint(C_null, lb=0, ub=np.inf))
+
+    elif method == "L-BFGS-B":
+        opts = {"ftol": 1e-12, "gtol": 1e-8, "maxiter": 200000, "maxcor": 100}
+        null_kw = dict(bounds=null_bounds)
+
+    else:
+        opts = {"xatol": 1e-6, "fatol": 1e-3, "maxiter": 10000}
+        null_kw = dict(bounds=null_bounds)
+
+    # Null fit. Profile mode adds k as a trailing nuisance
+    results = minimize(fun=null_fit_likelihood, x0=x0_null, args=(counts, weights, N_lambda, N_kappa, bin_info), method=method, options=opts, **null_kw)
+    return results.x[:n_lam]

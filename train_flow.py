@@ -6,8 +6,9 @@ import argparse
 import torch
 from pathlib import Path
 
-from utils.flow import discriminate_data_from_samples, run_training_step, sample_from_flow
-from utils.stats import calc_test_statistic, poly_background
+
+from utils.flow import discriminate_data_from_samples, run_training_step, sample_from_flow, get_mass_samples
+from utils.stats import curve_fit_m_inv, poly_background
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--ZUKO_ID", type=str, default="MAF", help="Zuko model ID")
@@ -19,7 +20,7 @@ parser.add_argument("--NUM_EPOCHS",  type=int, default=1, help="Number of genera
 parser.add_argument("--OVERSAMPLE",  type=int, default=1, help="Number of generated samples per reference row")
 parser.add_argument("--NUM_BDTS", type=int, default=5, help="Zuko model ID")
 parser.add_argument("--SEED", type=int, default=1, help="Zuko model ID")
-parser.add_argument("--NUM_SR_BINS", type=int, default=5, help="Zuko model ID")
+parser.add_argument("--NUM_SR_BINS", type=int, default=15, help="Zuko model ID")
 
 parser.add_argument("--TRAIN", action="store_true", help="Zuko model ID")
 parser.add_argument("--EVAL", action="store_true", help="Zuko model ID")
@@ -253,34 +254,33 @@ if args.EVAL:
     
     
     # binning information
-    SR_LEFT, SR_RIGHT = 3300, 3700
-    SB_LEFT, SB_RIGHT = 2900, 4100
-    bin_width = (SR_RIGHT - SR_LEFT) / args.NUM_SR_BINS
-    # get the number of total_bins
-    N_SB_RIGHT_BINS = int((SB_RIGHT - SR_RIGHT) / bin_width)
-    N_BINS_TOTAL = N_SB_RIGHT_BINS + N_SB_RIGHT_BINS + args.NUM_SR_BINS
+    BAND_INFO = np.array([2900, 3300, 3700, 4100]).reshape(-1,1)
+    BAND_INFO_PP = mm_scaler.transform(BAND_INFO)
+    SB_LEFT_pp, SR_LEFT_pp, SR_RIGHT_pp, SB_RIGHT_pp = BAND_INFO_PP.reshape(-1,)
+    bin_width = (SR_RIGHT_pp - SR_LEFT_pp) / args.NUM_SR_BINS
 
- 
-    middle_bin_indices = np.arange(N_BINS_TOTAL // 2 - args.NUM_SR_BINS // 2, N_BINS_TOTAL // 2 + args.NUM_SR_BINS // 2 + 1)
-    
-    bins = np.linspace(SB_LEFT, SB_RIGHT, N_BINS_TOTAL+1)
-    bin_centers = 0.5 * (bins[1:] + bins[:-1])
-    
-    middle_bin_centers = bin_centers[middle_bin_indices]
-    middle_bin_edges = np.concatenate((bins[middle_bin_indices] , [bins[middle_bin_indices[-1] + 1]] ))
+    bins = np.arange(SB_LEFT_pp, SB_RIGHT_pp + bin_width, bin_width)
+    bins_SR = np.arange(SR_LEFT_pp, SR_RIGHT_pp + bin_width, bin_width)
+    bin_centers = 0.5*(bins[1:] + bins[:-1])
+    bin_centers_SR = 0.5*(bins_SR[1:] + bins_SR[:-1])
 
-    def bins_info():
-        return {'n_bins': N_BINS_TOTAL, 'n_sr_bins': args.NUM_SR_BINS, 'bins': bins, 'bin_centers': bin_centers, 'middle_bin_indices': middle_bin_indices, 'middle_bin_centers': middle_bin_centers, 'middle_bin_edges': middle_bin_edges}
 
-    data_to_fit = X_val[:,-1].reshape(-1,1)
 
-    _, results = calc_test_statistic(data=data_to_fit, weights=np.ones_like(data_to_fit).reshape(-1,), bin_info=bins_info(), null_x0 = np.sum(data_to_fit))
+    popt = curve_fit_m_inv(X_val_pp[:,-1], None, SR_LEFT_pp, SR_RIGHT_pp, SB_LEFT_pp, SB_RIGHT_pp, bin_width, N_lambda = 5)
+    SB_fit = poly_background(popt, bin_centers)
 
-    fit_function = poly_background(results["alt_lambda_coeffs"], bin_centers)
+    # now draw the samples
+    N_SR_samples = int(np.sum(poly_background(popt, bin_centers_SR)))
+    print(f"Drawing {N_SR_samples} mass samples...")
+    mass_samples = get_mass_samples(SR_LEFT_pp, SR_RIGHT_pp, N_SR_samples, popt, poly_background)
 
     plt.figure()
-    plt.hist(data_to_fit, bins = bins)
-    plt.plot(bin_centers, fit_function)
+    plt.hist(X_val_pp[:,-1], bins = bins, histtype = "step", label = "SR data")
+    plt.hist(mass_samples, bins = bins, histtype = "step", label = "SR samples")
+    plt.plot(bin_centers, SB_fit, label="SB fit")
+    plt.xlabel("m [preprocessed]")
+    plt.ylabel("counts")
+    plt.legend()
     plt.savefig("tmp")
     plt.show()
     

@@ -3,11 +3,15 @@ import yaml
 import numpy as np
 import matplotlib.pyplot as plt
 from tqdm import tqdm
-import torch
 import xgboost as xgb
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import roc_auc_score
 
+import tensorflow as tf
+tf.config.run_functions_eagerly(True)
+import torch
+import zfit
+from zfit import z
 
 def run_training_step(flow, optimizer, data_loader, device, epoch, num_cond_inputs, is_val_step=False):
     flow.eval() if is_val_step else flow.train()
@@ -175,7 +179,7 @@ def discriminate_data_from_samples(
 
 
 
-def get_mass_samples(SR_left, SR_right, n_SR_samples, popt, fit_function, log = False):
+def get_mass_samples(SR_left, SR_right, n_SR_samples, popt, fit_function):
 
     obs = zfit.Space("mass_inv", limits=(SR_left, SR_right))
     class CustomPDF(zfit.pdf.ZPDF):
@@ -183,10 +187,7 @@ def get_mass_samples(SR_left, SR_right, n_SR_samples, popt, fit_function, log = 
         def _unnormalized_pdf(self, x):
             data = z.unstack_x(x)
             y = tf.zeros_like(data, dtype=tf.float64)  # match zfit dtype
-            if log:
-                y += tf.convert_to_tensor(fit_function(data.numpy(), *popt)/data.numpy(), dtype=tf.float64)
-            else:
-                y += tf.convert_to_tensor(fit_function(data.numpy(), *popt), dtype=tf.float64)
+            y += tf.convert_to_tensor(fit_function(popt, data.numpy()), dtype=tf.float64)
             return y
             
     extra_args = {f"a{i}":popt[i] for i in range(len(popt))}

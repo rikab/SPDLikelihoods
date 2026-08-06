@@ -4,7 +4,7 @@ import zuko
 import torch
 import argparse
 from pathlib import Path
-
+import pickle
 
 from utils.flow import discriminate_data_from_samples, run_training_step, sample_from_flow, get_mass_samples
 from utils.stats import curve_fit_m_inv, poly_background
@@ -110,7 +110,9 @@ if UNBLIND:
     SR_data_pp[:,-1] = mm_scaler.transform(SR_data[:,-1].reshape(-1,1)).reshape(-1,)
 
 
-    
+pickle.dump(std_scaler, open(f"{models_dir}/feature_scaler", "wb"))
+pickle.dump(mm_scaler, open(f"{models_dir}/mass_scaler", "wb"))
+
 
 
 # fig, ax = plt.subplots(1, len(features_to_plot), figsize = (24, 4))
@@ -222,7 +224,7 @@ if args.EVAL:
     fig, ax = plt.subplots(1, len(features_to_plot), figsize = (24, 4))
     for i, f in enumerate(features_to_plot):
         ax[i].hist(X_train[:,i], bins = 100, histtype = "step", label = "SB train", density = True)
-        ax[i].hist(X_val[:,i], bins = 100, histtype = "step", label = "SB val", density = True)
+        ax[i].hist(X_train[:,i], bins = 100, histtype = "step", label = "SB val", density = True)
         ax[i].hist(samples[:,i], bins = 100, histtype = "step", label = "SB samples", density = True)
         ax[i].set_xlabel(f)
         ax[i].set_ylabel("Density")

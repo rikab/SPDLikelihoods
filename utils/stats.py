@@ -297,10 +297,11 @@ def curve_fit_m_inv(
     N_kappa=0
 ):
 
-    # set up binning
-    N_SB_RIGHT_BINS = int((SB_RIGHT - SR_RIGHT) / bin_width)
-    N_BINS_TOTAL = N_SB_RIGHT_BINS + N_SB_RIGHT_BINS 
-    bin_SB_left = np.linspace(SB_LEFT, SR_LEFT, N_SB_RIGHT_BINS+1)
+    # set up binning — use round so each SB's bins match bin_width as closely as possible
+    N_SB_RIGHT_BINS = round((SB_RIGHT - SR_RIGHT) / bin_width)
+    N_SB_LEFT_BINS = round((SR_LEFT - SB_LEFT) / bin_width)
+    N_BINS_TOTAL = N_SB_LEFT_BINS + N_SB_RIGHT_BINS
+    bin_SB_left = np.linspace(SB_LEFT, SR_LEFT, N_SB_LEFT_BINS+1)
     bins_SB_right = np.linspace(SR_RIGHT, SB_RIGHT, N_SB_RIGHT_BINS+1)
     bins = np.concatenate([bin_SB_left, bins_SB_right])
     bin_centers = 0.5*np.concatenate([bin_SB_left[1:] + bin_SB_left[:-1], bins_SB_right[1:] + bins_SB_right[:-1]])

@@ -57,7 +57,7 @@ def sr_window(samples, bin_info):
 
 
 # CATHODE datasets for the BDT: SR data (with signal) vs an oversampled S=0 template, train and val
-def generate_cathode_data(true_S, true_B, bin_info, C = 2, mode = 'binary', oversample = 5):
+def generate_IAD_data(true_S, true_B, bin_info, C = 2, mode = 'binary', oversample = 5):
 
     # strip the seed so the four draws are independent
     cathode_bin_info = {k: v for k, v in bin_info.items() if k != 'random_seed'}

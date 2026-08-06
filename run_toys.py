@@ -12,7 +12,7 @@ import xgboost as xgb
 
 from utils.stats import calc_test_statistic, estimate_kappa, fpr_threshold, consolidate_dicts, ReLU
 
-from utils.toy_data import calc_r, generate, generate_cathode_data, calc_ell, default_C
+from utils.toy_data import calc_r, generate, generate_IAD_data, calc_ell, default_C
 
 from utils.bdt import bdt_scores, score_to_ratio
 
@@ -295,7 +295,7 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     # TRAIN THE BDTS
 
     # "CATHODE" datasets: SR data vs an oversampled S=0 template, train and val
-    X_train, Y_train, w_train, X_val, Y_val, w_val, X_template = generate_cathode_data(true_S, true_B, current_bin_info, C=true_C, mode=mode, oversample=oversample)
+    X_train, Y_train, w_train, X_val, Y_val, w_val, X_template = generate_IAD_data(true_S, true_B, current_bin_info, C=true_C, mode=mode, oversample=oversample)
 
     # raw BDT scores on the toy data and the held-out S=0 template, plus the weight grid when logging
     X_grid = bdt_weight_grid.reshape(-1, 1) if save_bdt_weights else None

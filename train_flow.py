@@ -3,7 +3,6 @@ import matplotlib.pyplot as plt
 import zuko
 import torch
 import argparse
-import torch
 from pathlib import Path
 
 
@@ -22,13 +21,20 @@ parser.add_argument("--NUM_BDTS", type=int, default=5, help="Zuko model ID")
 parser.add_argument("--SEED", type=int, default=1, help="Zuko model ID")
 parser.add_argument("--NUM_SR_BINS", type=int, default=15, help="Zuko model ID")
 
+parser.add_argument("--MU", type=str, default="0", help="mu value")
+parser.add_argument("--TRIAL", type=int, default=0, help="trial index")
+parser.add_argument("--B", type=str, default="10000", help="mu value")
+
+
 parser.add_argument("--TRAIN", action="store_true", help="Zuko model ID")
 parser.add_argument("--EVAL", action="store_true", help="Zuko model ID")
+parser.add_argument("--UNBLIND", action="store_true", help="Zuko model ID")
+
 
 args = parser.parse_args()
 
 
-
+UNBLIND = args.UNBLIND
 
 features_to_plot = ["mj1", "mj2-mj1", "tau21j1", "tau21j2", "mjj"]
 NUM_FEATURES = 4
@@ -38,7 +44,7 @@ device = torch.device( "cuda" if torch.cuda.is_available() else "cpu")
 print( "Using device: " + str( device ), flush=True)
 
 
-data_dir = "/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data/mu_0/trial_0/"
+data_dir = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data/B_{args.B}/mu_{args.MU}/trial_{args.TRIAL}/"
 models_dir = f"{data_dir}/seed{args.SEED}"
 Path(models_dir).mkdir(parents=True, exist_ok=True)
 
@@ -59,12 +65,12 @@ with open(f"{models_dir}/flow_configs.txt", "w") as f:
 
 flow_train_data_bkg = np.load(f"{data_dir}/bkg_samples_SB.npy")
 flow_train_data_sig = np.load(f"{data_dir}/sig_samples_SB.npy")
-SR_data_bkg = np.load(f"{data_dir}/bkg_samples_SR.npy")
-SR_data_sig = np.load(f"{data_dir}/sig_samples_SR.npy")
-
-
 flow_train_data = np.concatenate([flow_train_data_bkg, flow_train_data_sig])
-SR_data = np.concatenate([SR_data_bkg, SR_data_sig])
+
+if UNBLIND:
+    SR_data_bkg = np.load(f"{data_dir}/bkg_samples_SR.npy")
+    SR_data_sig = np.load(f"{data_dir}/sig_samples_SR.npy")
+    SR_data = np.concatenate([SR_data_bkg, SR_data_sig])
 
 
 # fig, ax = plt.subplots(1, len(features_to_plot), figsize = (24, 4))
@@ -90,17 +96,21 @@ mm_scaler = MinMaxScaler()
 
 X_train_pp = np.zeros_like(X_train)
 X_val_pp = np.zeros_like(X_val)
-SR_data_pp = np.zeros_like(SR_data)
 
 # standard scale all but the last feature, minmaxscale the last feature
 X_train_pp[:,:-1] = std_scaler.fit_transform(X_train[:,:-1])
 X_val_pp[:,:-1] = std_scaler.transform(X_val[:,:-1])
-SR_data_pp[:,:-1] = std_scaler.transform(SR_data[:,:-1])
-
 
 X_train_pp[:,-1] = mm_scaler.fit_transform(X_train[:,-1].reshape(-1,1)).reshape(-1,)
 X_val_pp[:,-1] = mm_scaler.transform(X_val[:,-1].reshape(-1,1)).reshape(-1,)
-SR_data_pp[:,-1] = mm_scaler.transform(SR_data[:,-1].reshape(-1,1)).reshape(-1,)
+
+if UNBLIND:
+    SR_data_pp = np.zeros_like(SR_data)
+    SR_data_pp[:,:-1] = std_scaler.transform(SR_data[:,:-1])
+    SR_data_pp[:,-1] = mm_scaler.transform(SR_data[:,-1].reshape(-1,1)).reshape(-1,)
+
+
+    
 
 
 # fig, ax = plt.subplots(1, len(features_to_plot), figsize = (24, 4))
@@ -126,7 +136,7 @@ elif args.ZUKO_ID == "NCSF":
 elif args.ZUKO_ID == "SOSPF":
     flow = zuko.flows.SOSPF(NUM_FEATURES, NUM_COND_INPUTS, transforms=args.TRANSFORMS, hidden_features=hidden_features, degree=DEGREE, polynomials=POLYNOMIALS).to(device)
 elif args.ZUKO_ID == "UNAF":
-    flow = zuko.flows.UNAF(NUM_FEATURES, NUM_COND_INPUTS, transforms=Targs.RANSFORMS, hidden_features=hidden_features).to(device)
+    flow = zuko.flows.UNAF(NUM_FEATURES, NUM_COND_INPUTS, transforms=args.RANSFORMS, hidden_features=hidden_features).to(device)
 elif args.ZUKO_ID == "CNF":
     flow = zuko.flows.CNF(NUM_FEATURES, NUM_COND_INPUTS, hidden_features=hidden_features, freqs=FREQS).to(device)
 else:
@@ -244,6 +254,8 @@ if args.EVAL:
         for i, (mean, std) in enumerate(zip(mean_importance, std_importance)):
             label = f"Feature {i}"
             f.write(f"{label}: {mean:.4f} ± {std:.4f}\n")
+
+    np.save(f"{models_dir}/SB_samples", samples)
     
         
     
@@ -264,31 +276,33 @@ if args.EVAL:
     bin_centers = 0.5*(bins[1:] + bins[:-1])
     bin_centers_SR = 0.5*(bins_SR[1:] + bins_SR[:-1])
 
+    data_to_fit = np.concatenate([X_train_pp, X_val_pp])
 
 
-    popt = curve_fit_m_inv(X_val_pp[:,-1], None, SR_LEFT_pp, SR_RIGHT_pp, SB_LEFT_pp, SB_RIGHT_pp, bin_width, N_lambda = 5)
+
+    popt = curve_fit_m_inv(data_to_fit[:,-1], None, SR_LEFT_pp, SR_RIGHT_pp, SB_LEFT_pp, SB_RIGHT_pp, bin_width, N_lambda = 5)
     SB_fit = poly_background(popt, bin_centers)
 
     # now draw the samples
-    N_SR_samples = int(np.sum(poly_background(popt, bin_centers_SR)))
-    print(f"Drawing {N_SR_samples} mass samples...")
-    mass_samples = get_mass_samples(SR_LEFT_pp, SR_RIGHT_pp, N_SR_samples, popt, poly_background)
+    N_SR_samples = int(args.OVERSAMPLE*np.sum(poly_background(popt, bin_centers_SR))/ 5)  # ASSUME THAT WE ALWAYS HAVE 5 FLOW MODELS
+    print(f"Drawing {N_SR_samples} mass samples (oversampling by {args.OVERSAMPLE})...")
+    mass_samples = get_mass_samples(SR_LEFT_pp, SR_RIGHT_pp, N_SR_samples, popt, poly_background).reshape(-1,1)
 
     plt.figure()
-    plt.hist(X_val_pp[:,-1], bins = bins, histtype = "step", label = "SR data")
+    plt.hist(data_to_fit[:,-1], bins = bins, histtype = "step", label = "SR data")
     plt.hist(mass_samples, bins = bins, histtype = "step", label = "SR samples")
     plt.plot(bin_centers, SB_fit, label="SB fit")
     plt.xlabel("m [preprocessed]")
     plt.ylabel("counts")
     plt.legend()
-    plt.savefig("tmp")
+    plt.savefig(f"{models_dir}/mass_fit_result_oversample{args.OVERSAMPLE}.png")
     plt.show()
     
     
     with torch.no_grad():
     
         if NUM_COND_INPUTS > 0:
-            x_plot_context = torch.tensor(SR_data_pp, device=device, dtype=torch.float32,)[:, -NUM_COND_INPUTS:]
+            x_plot_context = torch.tensor(mass_samples, device=device, dtype=torch.float32,)[:, -NUM_COND_INPUTS:]
             samples = sample_from_flow(flow, N=args.OVERSAMPLE, x_context=x_plot_context if NUM_COND_INPUTS > 0 else None)
         else:
             samples = sample_from_flow(flow, N=args.OVERSAMPLE * len(x_plot))
@@ -298,12 +312,15 @@ if args.EVAL:
     
     fig, ax = plt.subplots(1, len(features_to_plot), figsize = (24, 4))
     for i, f in enumerate(features_to_plot):
-        ax[i].hist(SR_data[:,i], bins = 100, histtype = "step", label = "SR data", density = True)
+        if UNBLIND:
+            ax[i].hist(SR_data[:,i], bins = 100, histtype = "step", label = "SR data", density = True)
         ax[i].hist(samples[:,i], bins = 100, histtype = "step", label = "SR samples", density = True)
         ax[i].set_xlabel(f)
         ax[i].set_ylabel("Density")
     plt.legend()
-    plt.savefig(f"{models_dir}/SR_samples.png")
+    plt.savefig(f"{models_dir}/SR_samples_oversample{args.OVERSAMPLE}.png")
     plt.close()
+
+    np.save(f"{models_dir}/SR_samples_oversample{args.OVERSAMPLE}", samples)
     
     print("All done!")

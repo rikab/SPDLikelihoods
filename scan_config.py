@@ -9,17 +9,17 @@ MODES = ["gaussian", "binary", "rayleigh"]
 MODE_C = {"gaussian": 2.0, "binary": 10.0, "rayleigh": 1.2}
 
 # added to every seed, change per run
-SEED_OFFSET = 851372940
+SEED_OFFSET = 620748113
 
 # SR background totals
-BACKGROUNDS = [10.0, 100.0, 1000.0, 10000.0] 
+BACKGROUNDS = [100000.0]
 
 # signal fraction mu = S/(S+B)
 MUS = [0.0] + [float(m) for m in np.logspace(-3, -1 / 3, 9)] 
 
 # toys
-NTOYS_NULL = 5000
-NTOYS_SIGNAL = 1000
+NTOYS_NULL = 25
+NTOYS_SIGNAL = 25
 
 # fit and bin settings
 KMODE = "fixed"
@@ -34,7 +34,7 @@ FPR_GRID = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 0.5]
 DATA_ROOT = "data"
 
 # toys per job
-SHARD_TOYS = 500
+SHARD_TOYS = 5
 
 
 # ##############################################

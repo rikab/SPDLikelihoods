@@ -4,6 +4,7 @@ from scipy.special import loggamma as loggamma
 from scipy.special import eval_legendre
 from scipy.optimize import minimize
 from scipy.optimize import LinearConstraint
+from scipy.optimize import NonlinearConstraint
 from scipy.optimize import brentq
 
 
@@ -47,30 +48,28 @@ def poly_background(coeffs, x):
 # #############################################
 
 
-# Alternate hypothesis
-def alt_fit_likelihood(params, weighted_data_counts, weights=None, N_lambda=0, N_kappa=0, bin_info=None):
+# Alternate hypothesis, lambda_fn(params, x) gives lambda_B at the bin centers
+def alt_fit_likelihood(params, weighted_data_counts, weights=None, lambda_fn=poly_background, n_lam=1, N_kappa=0, bin_info=None):
 
-    n_lam = N_lambda + 1
     n_alp = N_kappa + 1
 
     bin_centers, middle_bin_indices = bin_info['bin_centers'], bin_info['middle_bin_indices']
 
+    # unpack the parameter vector
     lambda_coeffs = params[:n_lam]
     kappa_coeffs = params[n_lam : n_lam + n_alp]
     lambdaS = params[n_lam + n_alp]
     k = params[n_lam + n_alp + 1]
 
-    A_lambda = legendre_basis(n_lam, bin_centers)
-    A_kappa = legendre_basis(n_alp, bin_centers)
-
-    lambdas = (A_lambda @ lambda_coeffs).copy()
+    # background rate per bin
+    lambdas = np.array(lambda_fn(lambda_coeffs, bin_centers), dtype=float)
 
     # Poisson case
     if weights is None:
         kappas = np.ones_like(lambdas)
         k = 0
     else:
-        kappas = (A_kappa @ kappa_coeffs).copy()
+        kappas = (legendre_basis(n_alp, bin_centers) @ kappa_coeffs).copy()
 
     lambdas[middle_bin_indices] += lambdaS
     kappas[middle_bin_indices] /= (1 + k)
@@ -80,39 +79,36 @@ def alt_fit_likelihood(params, weighted_data_counts, weights=None, N_lambda=0, N
 
 
 # Null hypothesis = alt with lambdaS = k = 0
-def null_fit_likelihood(params, weighted_data_counts, weights=None, N_lambda=0, N_kappa=0, bin_info=None):
+def null_fit_likelihood(params, weighted_data_counts, weights=None, lambda_fn=poly_background, n_lam=1, N_kappa=0, bin_info=None):
 
-    n_lam = N_lambda + 1
     n_alp = N_kappa + 1
 
     padded_params = list(params[:n_lam + n_alp]) + [0, 0]
-    return alt_fit_likelihood(padded_params, weighted_data_counts, weights, N_lambda, N_kappa, bin_info)
+    return alt_fit_likelihood(padded_params, weighted_data_counts, weights, lambda_fn, n_lam, N_kappa, bin_info)
 
 
 # Fixed-k alt: k pinned to 0 and dropped from the params, kappa_B still profiled
-def alt_fit_likelihood_fixedk(params, weighted_data_counts, weights=None, N_lambda=0, N_kappa=0, bin_info=None):
+def alt_fit_likelihood_fixedk(params, weighted_data_counts, weights=None, lambda_fn=poly_background, n_lam=1, N_kappa=0, bin_info=None):
 
     padded_params = list(params) + [0]
-    return alt_fit_likelihood(padded_params, weighted_data_counts, weights, N_lambda, N_kappa, bin_info)
+    return alt_fit_likelihood(padded_params, weighted_data_counts, weights, lambda_fn, n_lam, N_kappa, bin_info)
 
 
 # Null with k profiled: params are [lambda_coeffs, kappa_coeffs, k], lambdaS pinned to 0
-def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, N_lambda=0, N_kappa=0, bin_info=None):
+def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, lambda_fn=poly_background, n_lam=1, N_kappa=0, bin_info=None):
 
-    n_lam = N_lambda + 1
     n_alp = N_kappa + 1
 
     padded_params = list(params[:n_lam + n_alp]) + [0, params[n_lam + n_alp]]
-    return alt_fit_likelihood(padded_params, weighted_data_counts, weights, N_lambda, N_kappa, bin_info)
+    return alt_fit_likelihood(padded_params, weighted_data_counts, weights, lambda_fn, n_lam, N_kappa, bin_info)
 
 
 # ########## TEST STATISTICS ##########
 
 
-# Perform the minimizations
-def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N_lambda=0, N_kappa=0, kmode="fixed", pin_kappa=True):
+# Perform the minimizations. 
+def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N_lambda=0, N_kappa=0, kmode="fixed", pin_kappa=True, lambda_fn=None, lambda_x0=None, lambda_bounds=None):
 
-    n_lam = N_lambda + 1
     n_alp = N_kappa + 1
 
     bin_centers = bin_info["bin_centers"]
@@ -124,8 +120,25 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     alt_has_k = (kmode != "fixed")
     profile_null_k = (kmode == "profile")
 
+    # null_x0 is (B, kappa), only B is used, as the seed for the Legendre constant term
     if null_x0 is None:
         null_x0 = (0, 1)
+
+    # Legendre default, otherwise the lambda seed is a list or a function of null_x0
+    legendre_lambda = lambda_fn is None
+    if legendre_lambda:
+        lambda_fn = poly_background
+        lambda_x0 = [null_x0[0]] + [0.0] * N_lambda
+        lambda_bounds = [(0.0, None)] + [(None, None)] * N_lambda
+    elif callable(lambda_x0):
+        lambda_x0 = list(lambda_x0(null_x0))
+    else:
+        lambda_x0 = list(lambda_x0)
+
+    # lambda parameter count comes from the seed, unbounded by default
+    n_lam = len(lambda_x0)
+    if lambda_bounds is None:
+        lambda_bounds = [(None, None)] * n_lam
 
     # scale from the sideband moment ratio, never fit inside the SPD
     if weights is not None:
@@ -135,8 +148,7 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     else:
         kappa_pin = 1.0
 
-    # Initial guess: constant polynomial, lambda seeded from null_x0, kappa pinned
-    lambda_x0 = [null_x0[0]] + [0.0] * N_lambda
+    # Initial guess: lambda seed, kappa pinned
     kappa_x0 = [kappa_pin] + [0.0] * N_kappa
     x0_null = lambda_x0 + kappa_x0
 
@@ -145,10 +157,6 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
         x0_null = x0_null + [-0.01]
 
     counts = np.histogram(data[:, 0], bins=bins, weights=weights)[0]
-
-    # Bounds. kappa is pinned by equal bounds, fixed kmode drops the trailing k
-    lambda_bounds = [(0.0, None)] + [(None, None)] * N_lambda
-    kappa_bounds = [(kappa_pin, kappa_pin)] + [(0.0, 0.0)] * N_kappa
 
     # Pin kappa to the sideband moment ratio, or allow it to be profiled
     if pin_kappa:
@@ -171,24 +179,33 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     if method == "SLSQP":
         opts = {"ftol": 1e-12, "maxiter": 20000}
 
-        # Positivity constraint: polynomial >= 0 at all bins
-        A_lambda = legendre_basis(n_lam, bin_centers)
+        # Positivity constraint: kappa polynomial >= 0 at all bins, lambda too when Legendre
         A_kappa = legendre_basis(n_alp, bin_centers)
+        A_lambda = legendre_basis(n_lam, bin_centers) if legendre_lambda else np.zeros((0, n_lam))
 
         # one trailing zero column for the profiled null k
         n_extra_null = 1 if profile_null_k else 0
-        C_lambda_null = np.hstack([A_lambda, np.zeros((len(bin_centers), n_alp + n_extra_null))])
+        C_lambda_null = np.hstack([A_lambda, np.zeros((len(A_lambda), n_alp + n_extra_null))])
         C_kappa_null = np.hstack([np.zeros((len(bin_centers), n_lam)), A_kappa, np.zeros((len(bin_centers), n_extra_null))])
         C_null = np.vstack([C_lambda_null, C_kappa_null])
 
         # Number of trailing zero columns for the alt (lambdaS, and k unless fixed)
         n_extra = 2 if alt_has_k else 1
-        C_lambda_alt = np.hstack([A_lambda, np.zeros((len(bin_centers), n_alp + n_extra))])
+        C_lambda_alt = np.hstack([A_lambda, np.zeros((len(A_lambda), n_alp + n_extra))])
         C_kappa_alt = np.hstack([np.zeros((len(bin_centers), n_lam)), A_kappa, np.zeros((len(bin_centers), n_extra))])
         C_alt = np.vstack([C_lambda_alt, C_kappa_alt])
 
-        null_kw = dict(bounds=null_bounds, constraints=LinearConstraint(C_null, lb=0, ub=np.inf))
-        alt_kw = dict(bounds=alt_bounds, constraints=LinearConstraint(C_alt, lb=0, ub=np.inf))
+        null_constraints = [LinearConstraint(C_null, lb=0, ub=np.inf)]
+        alt_constraints = [LinearConstraint(C_alt, lb=0, ub=np.inf)]
+
+        # nonlinear lambda_fn gets its positivity constraint evaluated directly
+        if not legendre_lambda:
+            def lambda_positivity(params): return lambda_fn(params[:n_lam], bin_centers)
+            null_constraints.append(NonlinearConstraint(lambda_positivity, lb=0, ub=np.inf))
+            alt_constraints.append(NonlinearConstraint(lambda_positivity, lb=0, ub=np.inf))
+
+        null_kw = dict(bounds=null_bounds, constraints=null_constraints)
+        alt_kw = dict(bounds=alt_bounds, constraints=alt_constraints)
 
     elif method == "L-BFGS-B":
         opts = {"ftol": 1e-12, "gtol": 1e-8, "maxiter": 200000, "maxcor": 100}
@@ -202,10 +219,10 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
 
     # Null fit. Profile mode adds k as a trailing nuisance
     null_fun = null_fit_likelihood_profilek if profile_null_k else null_fit_likelihood
-    result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, N_lambda, N_kappa, bin_info), method=method, options=opts, **null_kw)
+    result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
 
     # seed lambdaS at the observed SR excess
-    null_sr_background = np.sum(poly_background(result_null_t.x[:n_lam], bin_centers)[middle_bin_indices])
+    null_sr_background = np.sum(lambda_fn(result_null_t.x[:n_lam], bin_centers)[middle_bin_indices])
     observed_sr = np.sum(counts[middle_bin_indices])
     lambdaS_seed = max((observed_sr - null_sr_background) / len(middle_bin_indices), 0.0)
 
@@ -220,7 +237,7 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     else:
         params0_alt = list(result_null_t.x) + [lambdaS_seed, -.01]
         alt_fun = alt_fit_likelihood
-    result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, N_lambda, N_kappa, bin_info), method=method, options=opts, **alt_kw)
+    result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
 
     # Format results
     null_m2L = result_null_t.fun
@@ -234,13 +251,13 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     # profiled null k, 0 when the null pins it
     null_k = result_null_t.x[-1] if profile_null_k else 0.0
 
-    info_dict = {"null_lambdaB": np.sum(poly_background(null_lambda_coeffs, bin_centers)[middle_bin_indices]),
+    info_dict = {"null_lambdaB": np.sum(lambda_fn(null_lambda_coeffs, bin_centers)[middle_bin_indices]),
                  "null_lambda_coeffs": null_lambda_coeffs,
                  "null_kappaB": result_null_t.x[n_lam],
                  "null_kappa_coeffs": result_null_t.x[n_lam : n_lam + n_alp],
                  "null_k": null_k,
                  "null_m2L": result_null_t.fun,
-                 "alt_lambdaB": np.sum(poly_background(alt_lambda_coeffs, bin_centers)[middle_bin_indices]),
+                 "alt_lambdaB": np.sum(lambda_fn(alt_lambda_coeffs, bin_centers)[middle_bin_indices]),
                  "alt_lambda_coeffs": alt_lambda_coeffs,
                  "alt_kappaB": result_alt_t.x[n_lam],
                  "alt_kappa_coeffs": result_alt_t.x[n_lam : n_lam + n_alp],
@@ -391,5 +408,5 @@ def curve_fit_m_inv(
         null_kw = dict(bounds=null_bounds)
 
     # Null fit. Profile mode adds k as a trailing nuisance
-    results = minimize(fun=null_fit_likelihood, x0=x0_null, args=(counts, weights, N_lambda, N_kappa, bin_info), method=method, options=opts, **null_kw)
+    results = minimize(fun=null_fit_likelihood, x0=x0_null, args=(counts, weights, poly_background, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
     return results.x[:n_lam]

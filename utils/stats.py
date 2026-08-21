@@ -2,9 +2,7 @@ import numpy as np
 
 from scipy.special import loggamma as loggamma
 from scipy.special import eval_legendre
-from scipy.optimize import minimize
-from scipy.optimize import LinearConstraint
-
+from scipy.optimize import minimize, LinearConstraint, curve_fit
 
 
 
@@ -109,10 +107,13 @@ def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, N_l
 
 
 # Perform the minimizations
-def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N_lambda=0, N_kappa=0, kmode="fixed", pin_kappa=True):
+def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N_lambda=0, N_kappa=0, kmode="fixed", pin_kappa=True, pre_fit=False):
 
     n_lam = N_lambda + 1
     n_alp = N_kappa + 1
+
+ 
+
 
     bin_centers = bin_info["bin_centers"]
     bins = bin_info["bins"]
@@ -134,8 +135,20 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     else:
         kappa_pin = 1.0
 
-    # Initial guess: constant polynomial, lambda seeded from null_x0, kappa pinned
-    lambda_x0 = [null_x0[0]] + [0.0] * N_lambda
+    counts = np.histogram(data[:, 0], bins=bins, weights=weights)[0]
+
+    if pre_fit:
+    
+        # Seed lambda_x0 via curve_fit on the sideband counts
+        def poly_fit_func(x, *coeffs):
+            return poly_background(list(coeffs), x)
+    
+        p0 = [np.mean(counts)] + [0.0] * N_lambda
+        popt, _ = curve_fit(poly_fit_func, bin_centers, counts, p0=p0)
+        lambda_x0 = list(popt)
+
+    else:
+        lambda_x0 = [np.mean(counts)] + [0.0] * N_lambda
     kappa_x0 = [kappa_pin] + [0.0] * N_kappa
     x0_null = lambda_x0 + kappa_x0
 
@@ -143,7 +156,6 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     if profile_null_k:
         x0_null = x0_null + [-0.01]
 
-    counts = np.histogram(data[:, 0], bins=bins, weights=weights)[0]
 
     # Bounds. kappa is pinned by equal bounds, fixed kmode drops the trailing k
     lambda_bounds = [(0.0, None)] + [(None, None)] * N_lambda
@@ -203,6 +215,7 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     null_fun = null_fit_likelihood_profilek if profile_null_k else null_fit_likelihood
     result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, N_lambda, N_kappa, bin_info), method=method, options=opts, **null_kw)
 
+
     # seed lambdaS at the observed SR excess
     null_sr_background = np.sum(poly_background(result_null_t.x[:n_lam], bin_centers)[middle_bin_indices])
     observed_sr = np.sum(counts[middle_bin_indices])
@@ -233,6 +246,28 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     # profiled null k, 0 when the null pins it
     null_k = result_null_t.x[-1] if profile_null_k else 0.0
 
+    from rikabplotlib.plot_utils import newplot, hist_with_errors, hist_with_outline
+    import matplotlib.pyplot as plt
+
+    
+    fig, ax = newplot("full", use_tex=False)
+    plt.hist(data[:,0], bins = bins, histtype = 'stepfilled', color = 'gray', label = "Toy data", alpha = 0.5)
+    plt.plot(bin_centers, poly_background(null_lambda_coeffs, bin_centers), color = 'blue')
+    plt.plot(bin_centers, poly_background(alt_lambda_coeffs, bin_centers) + result_alt_t.x[n_lam], color = 'red')
+    plt.xlabel('Mass [GeV]')
+    plt.ylabel('Events')
+    plt.legend()
+    plt.savefig("mass2")
+    plt.close()
+    if null_m2L - alt_m2L > 100:
+        t = 0
+    else:
+        t = null_m2L - alt_m2L
+    #print(null_m2L, alt_m2L, null_m2L-alt_m2L, result_alt_t.x[n_lam + n_alp] * len(middle_bin_indices))
+        
+
+    
+
     info_dict = {"null_lambdaB": np.sum(poly_background(null_lambda_coeffs, bin_centers)[middle_bin_indices]),
                  "null_lambda_coeffs": null_lambda_coeffs,
                  "null_kappaB": result_null_t.x[n_lam],
@@ -246,7 +281,8 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
                  "alt_lambdaS": result_alt_t.x[n_lam + n_alp] * len(middle_bin_indices),
                  "alt_k": alt_k,
                  "alt_m2L": result_alt_t.fun,
-                 "t": null_m2L - alt_m2L}
+                 "t": t}
+
 
     t = null_m2L - alt_m2L
     return t, info_dict
@@ -306,7 +342,6 @@ def curve_fit_m_inv(
     bins = np.concatenate([bin_SB_left, bins_SB_right])
     bin_centers = 0.5*np.concatenate([bin_SB_left[1:] + bin_SB_left[:-1], bins_SB_right[1:] + bins_SB_right[:-1]])
     counts = np.concatenate([np.histogram(data, bins=bin_SB_left)[0],np.histogram(data, bins=bins_SB_right)[0]])
-    null_x0 = (np.mean(counts),0,0,0,0,0,0,0,0,0,0) # todo don't hardcode this
     
     middle_bin_indices = []
     middle_bin_centers = []
@@ -315,8 +350,6 @@ def curve_fit_m_inv(
     bin_info = {'n_bins': N_BINS_TOTAL, 'n_sr_bins': 0, 'bins': bins, 'bin_centers': bin_centers, 'middle_bin_indices': middle_bin_indices, 'middle_bin_centers': middle_bin_centers, 'middle_bin_edges': middle_bin_edges}
         
     
-
-
     n_lam = N_lambda + 1
     n_alp = 1
 
@@ -325,12 +358,9 @@ def curve_fit_m_inv(
     middle_bin_indices = bin_info["middle_bin_indices"]
     middle_bin_edges = bin_info["middle_bin_edges"]
 
-    if null_x0 is None:
-        null_x0 = (0, 1)
     kappa_pin = 1.0
 
-    # Initial guess: constant polynomial, lambda seeded from null_x0, kappa pinned
-    lambda_x0 = [null_x0[0]] + [0.0] * N_lambda
+    lambda_x0 = [np.mean(counts)] + [0.0] * N_lambda
     kappa_x0 = [kappa_pin] + [0.0] * N_kappa
     x0_null = lambda_x0 + kappa_x0
 

@@ -247,6 +247,10 @@ if args.EVAL:
     importances = np.array([bdt.feature_importances_ for bdt in tmp[4]])
     mean_importance = importances.mean(axis=0)
     std_importance = importances.std(axis=0)
+
+    if (tmp[0] > 0.55) or (tmp[0] < 0.45):
+        print(f"ERROR: BDT AUC is too bad")
+        exit()
     # save out stats to a text file
     with open(f"{models_dir}/bdt_stats.txt", "w") as f:
         f.write(f"mean auc: {tmp[0]:.4f}\n")

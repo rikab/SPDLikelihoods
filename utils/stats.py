@@ -4,6 +4,9 @@ from scipy.special import loggamma as loggamma
 from scipy.special import eval_legendre
 from scipy.optimize import minimize, LinearConstraint, curve_fit
 
+from scipy.optimize import brentq
+
+
 
 
 # #####################################
@@ -286,6 +289,31 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
 
     t = null_m2L - alt_m2L
     return t, info_dict
+
+
+# Neyman-Pearson test
+def calc_np_test_statistic(data, weights, bin_info, lambdaB):
+
+    # SR events and their weights
+    middle_bin_edges = bin_info["middle_bin_edges"]
+    sr_mask = (data[:, 0] >= middle_bin_edges[0]) & (data[:, 0] < middle_bin_edges[-1])
+    sr_weights = np.asarray(weights)[sr_mask]
+
+    # score at S = 0
+    score = np.sum(sr_weights) / lambdaB - 1
+    if score <= 0 or not np.any(sr_weights > 0):
+        return 0.0, {"t": 0.0, "np_lambdaS": 0.0, "np_score": score, "n_sr": int(sr_mask.sum())}
+
+    # stationarity condition
+    def np_profile_derivative(S): return np.sum(sr_weights / (lambdaB + S * sr_weights)) - 1
+
+    # solve for S_hat >= 0
+    n_sr = len(sr_weights)
+    S_hat = brentq(np_profile_derivative, 0, n_sr)
+
+    # q0 at the maximum
+    t = 2 * (np.sum(np.log1p(S_hat * sr_weights / lambdaB)) - S_hat)
+    return t, {"t": t, "np_lambdaS": S_hat, "np_score": score, "n_sr": n_sr}
 
 
 # ######################################

@@ -10,7 +10,7 @@ import numpy as np
 import tqdm
 import xgboost as xgb
 
-from utils.stats import calc_test_statistic, estimate_kappa, fpr_threshold, consolidate_dicts, ReLU
+from utils.stats import calc_test_statistic, calc_np_test_statistic, estimate_kappa, fpr_threshold, consolidate_dicts, ReLU
 
 from utils.toy_data import calc_r, generate, generate_IAD_data, calc_ell, default_C
 
@@ -40,6 +40,8 @@ TEST_NAMES = ["Poisson",
               "BDT-Cut-and-Count",
               r"BDT-$r$-Weights",
               r"BDT-$\ell$-Weights",
+              r"NP-$\ell$",
+              r"NP-BDT-$\ell$",
 ]
 
 
@@ -254,6 +256,9 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     null_x0 = (true_B * np.mean(ells), estimate_kappa(ells))
     ell_t, ell_info = calc_test_statistic(data_samples, ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
 
+    # ########## Test: NP-ell ##########
+    np_ell_t, np_ell_info = calc_np_test_statistic(data_samples, ells, current_bin_info, true_B * current_bin_info['n_sr_bins'])
+
     # ########## Test: r-Weights ##########
     null_x0 = (true_B * np.mean(rs), estimate_kappa(rs))
     r_t, r_info = calc_test_statistic(data_samples, rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
@@ -278,6 +283,7 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
            TEST_NAMES[3]: r_info,
            TEST_NAMES[4]: prl_info,
         #    TEST_NAMES[5]: aux_prl_info,
+           TEST_NAMES[9]: np_ell_info,
     }
 
     # stop before the BDT tests when they are run separately
@@ -334,6 +340,11 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
 
     out[TEST_NAMES[7]] = bdt_r_info
     out[TEST_NAMES[8]] = bdt_ell_info
+
+    # ########## Test: NP-BDT-ell ##########
+    np_bdt_ell_t, np_bdt_ell_info = calc_np_test_statistic(data_samples, bdt_ells, current_bin_info, true_B * current_bin_info['n_sr_bins'])
+    np_bdt_ell_info["estimated_mu"] = estimated_mu
+    out[TEST_NAMES[10]] = np_bdt_ell_info
 
     # FPR-scanned cut on the BDT score, thresholds from the S=0 template
     for fpr in fpr_grid:

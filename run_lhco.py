@@ -11,16 +11,43 @@ from utils.stats import calc_test_statistic, estimate_kappa, ReLU, fpr_threshold
 from utils.bdt import bdt_scores, score_to_ratio
 from utils.lhco import pull_total_data
 
+from utils.stats import legendre_basis, poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--OVERSAMPLE", type=int, default=1)
-parser.add_argument("--N_TRIALS", type=int, default=100)
-parser.add_argument("--BACKGROUND", type=int, default=10001)#121352)
+parser.add_argument("--N_TRIALS", type=int, default=1000)
+parser.add_argument("--BACKGROUND", type=int, default=1000)#121352)
 parser.add_argument("--MU", type=int, default=0)
+parser.add_argument("--FIT_FUNC", type=str, default="ATLAS_bkg")
+parser.add_argument("--PLOTS_DIR", type=str, default="plots_900_300")
+
 parser.add_argument("--MODE", type=str, default="iad")
 
 
 args = parser.parse_args()
+n_bins = 900
+n_sr_bins = 300 # 15*5 # should be odd
 
+ff_dict = {
+    "poly_background_5":poly_background,
+    "poly_background_7":poly_background,
+    "ATLAS_bkg":ATLAS_bkg,
+    "ATLAS_bkg_2":ATLAS_bkg_2,
+    "ATLAS_bkg_3":ATLAS_bkg_3,
+    "ATLAS_bkg_4":ATLAS_bkg_4,
+    "ATLAS_bkg_5":ATLAS_bkg_5,
+}
+
+plots_dir = args.PLOTS_DIR
+
+fit_function = ff_dict[args.FIT_FUNC]
+if args.FIT_FUNC == "poly_background_7":
+    n_lambdas = 7
+elif args.FIT_FUNC == "poly_background_5":
+    n_lambdas = 5
+else:
+    n_lambdas = 11
+    
 
 # Toy settings
 
@@ -32,7 +59,7 @@ background = args.BACKGROUND
 signal = MU / (1 - MU) * background
 
 # Fit settings
-n_lambdas = 7
+
 n_alphas = 0
 
 # Seed
@@ -40,8 +67,7 @@ seed = 0
 np.random.seed(seed)
 
 # Geometry
-n_bins = 61
-n_sr_bins = 15 # should be odd
+
 middle_bin_indices = np.arange(n_bins // 2 - n_sr_bins // 2, n_bins // 2 + n_sr_bins // 2 + 1)
 
 bins = np.linspace(-1, 1, n_bins+1)
@@ -105,6 +131,7 @@ TEST_NAMES = ["Poisson",
 ]
 
 
+
 # Run all the tests on one dataset
 def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5):
 
@@ -113,7 +140,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas =
 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
-    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
 
     # # ########## Test: Cut-and-Count (Approx FPR ~ 50%) ##########
     # data_cut = data_samples[rs > rs.mean()]
@@ -245,39 +272,59 @@ for test_name, test_info in output.items():
 
 # Make plots of the fits for the single toy
 
-from utils.stats import legendre_basis, poly_background
 
 # Get the bin info
 current_bin_info = bin_info()
 
 # Get the null and alt fits for the Poisson test
 poisson_info = output["Poisson"]
+print(poisson_info)
 
 poisson_t = results_dict_consolidated["Poisson"]["t"]
-print(f"Mean: {np.mean(poisson_t)}")
-print(f"Median: {np.median(poisson_t)}")
-
-
 
 def reference_sample(n):
     u = (np.arange(n) + 0.5) / n
     return np.concatenate([np.zeros(n), chi2.ppf(u, 1)])
-
-print(f"W1: {wasserstein_distance(poisson_t, reference_sample(len(poisson_t)))}")
-
+string = f"n_trials_{args.N_TRIALS}_B_{args.BACKGROUND}_func_str_{args.FIT_FUNC}"
 
 
 
 
+
+# mass histogram
 fig, ax = newplot("full", use_tex=use_tex)
 plt.hist(data_samples[:,0], bins = bins, histtype = 'stepfilled', color = 'gray', label = "Toy data", alpha = 0.5)
-plt.plot(bin_centers, poly_background(poisson_info["null_lambda_coeffs"], bin_centers), color = 'blue', label = f"Null fit, $\hat{{\lambda}}_B$ = {poisson_info['null_lambdaB']:.2f}")
-plt.plot(bin_centers, poly_background(poisson_info["alt_lambda_coeffs"], bin_centers) + poisson_info["alt_kappaB"], color = 'red', label = f"Alt fit, $\hat{{\lambda}}_B$ = {poisson_info['alt_lambdaB']:.2f}, $\hat{{\lambda}}_S$ = {poisson_info['alt_lambdaS']:.2f}")
+plt.plot(bin_centers, fit_function(poisson_info["null_lambda_coeffs"], bin_centers), color = 'blue', label = f"Null fit, $\hat{{\lambda}}_B$ = {poisson_info['null_lambdaB']:.2f}")
+plt.plot(bin_centers, fit_function(poisson_info["alt_lambda_coeffs"], bin_centers), color = 'red', label = f"Alt fit, $\hat{{\lambda}}_B$ = {poisson_info['alt_lambdaB']:.2f}, $\hat{{\lambda}}_S$ = {poisson_info['alt_lambdaS']:.2f}")
 plt.xlabel('Mass [GeV]')
 plt.ylabel('Events')
 plt.legend()
-plt.savefig("mass")
+plt.savefig(f"{plots_dir}/{string}_mass")
 plt.close()
+
+
+
+# pull plot
+fig, ax = newplot("full", use_tex=use_tex)
+
+plt.axhline(0, color='black')
+plt.axhline(-1, color='grey')
+plt.axhline(1, color='grey')
+data_counts, _ = np.histogram(data_samples[:, 0], bins=bins)
+null_fit = fit_function(poisson_info["null_lambda_coeffs"], bin_centers)
+pull = (data_counts - null_fit) / np.sqrt(null_fit)
+pull_err = np.sqrt(data_counts) / np.sqrt(null_fit)
+plt.errorbar(bin_centers, pull,yerr=pull_err,fmt='o',)
+plt.xlabel('Mass [GeV]')
+plt.ylabel('pull')
+plt.savefig(f"{plots_dir}/{string}_pull")
+plt.close()
+
+total = len(pull)
+within_1sig = np.sum((pull >= -1) & (pull <= 1))
+within_2sig = np.sum((pull >= -2) & (pull <= 2))
+within_3sig = np.sum((pull >= -3) & (pull <= 3))
+
 
 # Test Stat
 fig, ax = newplot("full", use_tex=use_tex)
@@ -288,7 +335,7 @@ x = np.linspace(0, np.max(poisson_t), 300)
 plt.plot(x, chi2(1).pdf(x)*0.5, label="target")
 plt.yscale("log")
 plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
-plt.savefig("results")
+plt.savefig(f"{plots_dir}/{string}_results")
 plt.close()
 
 
@@ -304,6 +351,25 @@ x = np.linspace(0, np.max(poisson_t), 300)
 plt.plot(x, 0.5+chi2(1).cdf(x)*0.5, label="target")
 #plt.yscale("log")
 plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
-plt.savefig("cdf")
+plt.savefig(f"{plots_dir}/{string}_cdf")
 plt.close()
 
+
+
+
+with open(f"{plots_dir}/{string}.txt", "w") as ofile:
+    ofile.write(f"Mean: {np.mean(poisson_t)}\n")
+    ofile.write(f"Median: {np.median(poisson_t)}\n")
+    ofile.write(f"W1: {wasserstein_distance(poisson_t, reference_sample(len(poisson_t)))}\n")
+    ofile.write(f"\ncoeffs null: " + ", ".join([str(x) for x in poisson_info["null_lambda_coeffs"]]))
+    ofile.write(f"\ncoeffs alt: " + ", ".join([str(x) for x in poisson_info["alt_lambda_coeffs"]]))
+    ofile.write("\nnull LL: " + str(poisson_info["null_m2L"]))
+    ofile.write("\nalt LL: " + str(poisson_info["alt_m2L"]))
+    ofile.write("\n")
+    ofile.write(f"\nwithin 1sig: {within_1sig/total}")
+    ofile.write(f"\nwithin 2sig: {within_2sig/total}")
+    ofile.write(f"\nwithin 3sig: {within_3sig/total}")
+    ofile.write(f"\ntotal: {total}")
+    
+
+    

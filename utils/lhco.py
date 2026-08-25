@@ -128,7 +128,7 @@ def pull_total_data(MU, TRIAL, BACKGROUND):
 def generate_IAD_data(MU, TRIAL, oversample, mode, std_scaler, mm_scaler):
 
     PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
-    #sPATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
+    #PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
 
     SR_data = pull_SR_data(MU, TRIAL)
 
@@ -164,4 +164,4 @@ def generate_IAD_data(MU, TRIAL, oversample, mode, std_scaler, mm_scaler):
     # held-out S=0 template features, scored downstream to calibrate the FPR cut thresholds
     X_template = bkg_samples_val[:, 1:]
 
-    return X_train[:,:2], Y_train, w_train, X_val[:,:2], Y_val, w_val, X_template[:,:2]
+    return X_train[:,], Y_train, w_train, X_val[:,], Y_val, w_val, X_template[:,]

@@ -19,14 +19,17 @@ parser.add_argument("--N_TRIALS", type=int, default=1000)
 parser.add_argument("--BACKGROUND", type=int, default=1000)#121352)
 parser.add_argument("--MU", type=int, default=0)
 parser.add_argument("--FIT_FUNC", type=str, default="ATLAS_bkg")
-parser.add_argument("--PLOTS_DIR", type=str, default="plots_900_300")
+parser.add_argument("--NUM_BINS_TOTAL", type=int, default=45)
+parser.add_argument("--NUM_BINS_SR", type=int, default=15)
+
+#parser.add_argument("--PLOTS_DIR", type=str, default="plots_335_75")
 
 parser.add_argument("--MODE", type=str, default="iad")
 
 
 args = parser.parse_args()
-n_bins = 900
-n_sr_bins = 300 # 15*5 # should be odd
+n_bins = args.NUM_BINS_TOTAL
+n_sr_bins = args.NUM_BINS_SR # 15*5 # should be odd
 
 ff_dict = {
     "poly_background_5":poly_background,
@@ -38,7 +41,7 @@ ff_dict = {
     "ATLAS_bkg_5":ATLAS_bkg_5,
 }
 
-plots_dir = args.PLOTS_DIR
+plots_dir = f"plots_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}"
 
 fit_function = ff_dict[args.FIT_FUNC]
 if args.FIT_FUNC == "poly_background_7":

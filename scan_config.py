@@ -3,10 +3,10 @@ import numpy as np
 
 
 # toy models
-MODES = ["gaussian", "binary", "rayleigh"]
+MODES = ["gaussian", "bump", "rayleigh",]
 
 # separation C per mode for this run
-MODE_C = {"gaussian": 2.0, "binary": 10.0, "rayleigh": 1.2}
+MODE_C = {"gaussian": 2.0, "binary": 10.0, "rayleigh": 1.2, "bump": 3.0}
 
 # added to every seed, change per run
 SEED_OFFSET = 620748113

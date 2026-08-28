@@ -1,4 +1,5 @@
 import numpy as np
+from scipy.stats import norm, truncnorm
 
 
 
@@ -17,6 +18,8 @@ def generate(bin_info, B, S, C = 2, mode = 'binary'):
             xs = np.random.normal(-C/2, 1, n_bkg)
         elif mode == "rayleigh":
             xs = np.random.rayleigh(1, n_bkg)
+        elif mode == "bump":
+            xs = np.random.exponential(1, n_bkg)
         else:
             r = np.random.rand(n_bkg)
             xs = (r < 0.5).astype(float) * -1 + (r >= 0.5).astype(float) * 1
@@ -33,6 +36,8 @@ def generate(bin_info, B, S, C = 2, mode = 'binary'):
             xs = np.random.normal(+C/2, 1, n_sig)
         elif mode == "rayleigh":
             xs = np.random.rayleigh(C, n_sig)
+        elif mode == "bump":
+            xs = truncnorm.rvs(-C, np.inf, loc=C, size=n_sig)
         else:
             r = np.random.rand(n_sig)
             xs = (r < 1/(C + 1)).astype(float) * -1 + (r >= 1/(C + 1)).astype(float) * 1
@@ -100,6 +105,8 @@ def calc_ell(x, C = 2, mode = 'binary'):
     if mode == "rayleigh":
         return 1/C**2 * np.exp(x**2 * (1 - 1/C**2)/2)
 
+    if mode == "bump":
+        return np.exp(C + 0.5 - (x - C - 1)**2 / 2) / (np.sqrt(2 * np.pi) * norm.cdf(C))
 
     return (2/(C+1)) * (x < 0) + (2 * C/(C+1)) * (x > 0)
 
@@ -115,4 +122,6 @@ def default_C(mode):
         return 1.0
     if mode == "rayleigh":
         return np.sqrt(1.96)
+    if mode == "bump":
+        return 2.0
     return 2.0

@@ -41,43 +41,52 @@ def poly_background(coeffs, x):
     return legendre_basis(len(coeffs), x) @ np.asarray(coeffs)
 
 
-SB_LOW = 2606.6666666666665
-SB_HIGH = 4393.333333333333
+# SB_LOW = 2606.6666666666665
+# SB_HIGH = 4393.333333333333
+SB_LOW = 2900
+SB_HIGH = 4300
 
 def ATLAS_bkg(coeffs, x):
     p0, p1, p2 = coeffs
     SB_WIDTH = SB_HIGH - SB_LOW
-    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 130000.
+    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000.
     return p0*(1.-xx)**(p1)*(xx)**(-p2)
 
 def ATLAS_bkg_2(coeffs, x):
     p0, p1, p2 = coeffs
     SB_WIDTH = SB_HIGH - SB_LOW
-    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 130000.
+    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000.
     return (p0 / xx**p1) * np.exp(-p2*xx)
 
 def ATLAS_bkg_3(coeffs, x):
     p0, p1, p2, p3 = coeffs
     SB_WIDTH = SB_HIGH - SB_LOW
-    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 130000.
+    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000.
     return (p0 / xx**p1) * np.exp(-p2*xx - p3*xx**2)
 
 def ATLAS_bkg_4(coeffs, x):
     p0, p1, p2, p3, p4 = coeffs
     SB_WIDTH = SB_HIGH - SB_LOW
-    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 130000.
+    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000.
     return (p0 / xx**p1) * np.exp(-p2*xx - p3*xx**2 - p4*xx**3)
 
 
 def ATLAS_bkg_5(coeffs, x):
     p0, p1, p2, p3, p4 = coeffs
     SB_WIDTH = SB_HIGH - SB_LOW
-    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 130000. 
+    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000. 
     return p0 * (1 - xx)**p1 / (xx**(p2 + p3*np.log(xx) + p4*np.log(xx)**2))
+
+
+def ATLAS_bkg_6(coeffs, x):
+    p0, p1, p2, p3 = coeffs
+    SB_WIDTH = SB_HIGH - SB_LOW
+    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000.
+    return p0 * (1 - xx)**p1 / (xx**(p2 + p3*np.log(xx)))
 
 def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices):
     SB_WIDTH = SB_HIGH - SB_LOW
-    xx = (SB_LOW + SB_WIDTH * (bin_centers + 1) / 2) / 130000.
+    xx = (SB_LOW + SB_WIDTH * (bin_centers + 1) / 2) / 13000.
 
     sb_mask = np.ones(len(bin_centers), dtype=bool)
     sb_mask[middle_bin_indices] = False
@@ -87,48 +96,66 @@ def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices):
     counts_m = counts[sb_mask]
 
     if lambda_fn == ATLAS_bkg:
-        shape_params = [2.40600099e+02, 3.46902043e-02]
-        p0_hardcoded = 5.27205448e+04
-        # refit only p0 by evaluating shape at sideband mean
-        shape_vals = (1 - xx_m)**shape_params[0] * xx_m**(-shape_params[1])
-        p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        x0 = [max(p0, 1.0)] + shape_params
+        # shape_params = [2.40600099e+02, 3.46902043e-02]
+        # p0_hardcoded = 5.27205448e+04
+        # # refit only p0 by evaluating shape at sideband mean
+        # shape_vals = (1 - xx_m)**shape_params[0] * xx_m**(-shape_params[1])
+        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
+        # x0 = [max(p0, 1.0)] + shape_params
+        x0 = [1, 1, 1]
         bounds = [(0.0, None), (0.0, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_2:
-        shape_params = [3.59779866e-02, 2.47014674e+02]
-        xx_mid = np.mean(xx_m)
-        shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1] * xx_m)
-        p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        x0 = [max(p0, 1.0)] + shape_params
+        # shape_params = [3.59779866e-02, 2.47014674e+02]
+        # xx_mid = np.mean(xx_m)
+        # shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1] * xx_m)
+        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
+        # x0 = [max(p0, 1.0)] + shape_params
+        x0 = [1, 1, 1]
         bounds = [(0.0, None), (0.0, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_3:
-        shape_params = [0.0, 0.0, 4.74233423e+03]
-        shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1]*xx_m - shape_params[2]*xx_m**2)
-        p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        x0 = [max(p0, 1.0)] + shape_params
+        # shape_params = [0.0, 0.0, 4.74233423e+03]
+        # shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1]*xx_m - shape_params[2]*xx_m**2)
+        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
+        # x0 = [max(p0, 1.0)] + shape_params
+        x0 = [1, 1, 1, 0]
         bounds = [(0.0, None), (0.0, None), (0.0, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_4:
-        shape_params = [1.42412623e-02, 5.54974197e+00, 3.66871484e+03, 2.42432669e+04]
-        shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1]*xx_m - shape_params[2]*xx_m**2 - shape_params[3]*xx_m**3)
-        p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        x0 = [max(p0, 1.0)] + shape_params
+        # shape_params = [1.42412623e-02, 5.54974197e+00, 3.66871484e+03, 2.42432669e+04]
+        # shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1]*xx_m - shape_params[2]*xx_m**2 - shape_params[3]*xx_m**3)
+        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
+        # x0 = [max(p0, 1.0)] + shape_params
+        x0 = [1, 1, 1, 0, 0]
         bounds = [(0.0, None), (0.0, None), (0.0, None), (0.0, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_5:
-        shape_params = [2.87693892e-19, -1.36750204e+02, -4.57920640e+01, -4.77807642e+00]
-        lx = np.log(xx_m)
-        shape_vals = (1 - xx_m)**shape_params[0] / xx_m**(shape_params[1] + shape_params[2]*lx + shape_params[3]*lx**2)
-        p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        x0 = [max(p0, 1.0)] + shape_params
+        # shape_params = [1,]
+        # lx = np.log(xx_m)
+        # shape_vals = (1 - xx_m)**shape_params[0] / xx_m**(shape_params[1] + shape_params[2]*lx + shape_params[3]*lx**2)
+        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
+        # x0 = [max(p0, 1.0)] + shape_params
+        x0 = [1, 1, 1, 0, 0]
         bounds = [(0.0, None), (0.0, None), (None, None), (None, None), (None, None)]
+
+    elif lambda_fn == ATLAS_bkg_6:
+        # Linear approximation of bkg_5's effective exponent over the sideband lx range,
+        # keeping the exponent negative so shape_vals stay small and p0 is correctly scaled.
+        #shape_params = [2.87693892e-19, -73.5, -11.0]
+        #lx = np.log(xx_m)
+        #shape_vals = (1 - xx_m)**shape_params[0] / xx_m**(shape_params[1] + shape_params[2]*lx)
+        #p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
+        #x0 = [max(p0, 1.0)] + shape_params
+        x0 = [np.mean(counts), 100, 10, 1]
+        bounds = [(0.0, None), (0.0, None), (None, None), (None, None)]
 
     else:
         raise ValueError(f"Unknown lambda_fn: {lambda_fn}")
 
     return x0, bounds
+
+
 
 # #############################################
 # ########## ALT AND NULL HYPOTHESES ##########
@@ -194,15 +221,12 @@ def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, lam
 
 # ########## TEST STATISTICS ##########
 
+REPEAT_FITS = True
 
 # Perform the minimizations. 
 def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N_lambda=0, N_kappa=0, kmode="fixed", pin_kappa=True, lambda_fn=None, lambda_x0=None, lambda_bounds=None):
 
     n_alp = N_kappa + 1
-
-
-    
-
 
     bin_centers = bin_info["bin_centers"]
     bins = bin_info["bins"]
@@ -263,7 +287,7 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
         cf_upper = [x[1] if x[1] is not None else  np.inf for x in lambda_bounds]
 
 
-        popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf',max_nfev=10000,)
+        popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf', max_nfev=50000)
         lambda_x0 = list(popt)
 
     else:
@@ -338,8 +362,35 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
 
     # Null fit. Profile mode adds k as a trailing nuisance
     null_fun = null_fit_likelihood_profilek if profile_null_k else null_fit_likelihood
-    result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
 
+
+    if REPEAT_FITS:
+        result_is_inf = True
+        _n_inf_attempts = 0
+        _max_inf_attempts = 10
+        while result_is_inf:
+            result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
+            result_is_inf = np.isinf(result_null_t.fun) or np.isnan(result_null_t.fun)
+            if result_is_inf:
+                _n_inf_attempts += 1
+                # Diagnose why the seed produces inf: check for zero/negative lambda values
+                _lambda_at_seed = lambda_fn(x0_null[:n_lam], bin_centers)
+                _zero_bins = np.where(_lambda_at_seed <= 0)[0]
+                _data_in_zero_bins = counts[_zero_bins] if len(_zero_bins) > 0 else []
+                print(f"[DEBUG inf null] attempt {_n_inf_attempts}: fun={result_null_t.fun}, x={result_null_t.x}")
+                print(f"  seed lambda zeros at bins: {_zero_bins}, data counts there: {_data_in_zero_bins}")
+                print(f"  counts: {counts}")
+                print(f"  x0_null: {x0_null}")
+                if _n_inf_attempts >= _max_inf_attempts:
+                    print(f"[DEBUG] Null fit stuck at inf after {_max_inf_attempts} attempts — keeping inf result and continuing.")
+                    break
+                # Perturb the seed slightly and retry
+                x0_null = [v * (1 + 0.1 * np.random.randn()) for v in x0_null]
+    
+    else:  
+        result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
+
+   
 
     # seed lambdaS at the observed SR excess
     null_sr_background = np.sum(lambda_fn(result_null_t.x[:n_lam], bin_centers)[middle_bin_indices])
@@ -357,7 +408,39 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     else:
         params0_alt = list(result_null_t.x) + [lambdaS_seed, -.01]
         alt_fun = alt_fit_likelihood
-    result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
+
+
+    if REPEAT_FITS:
+        result_is_inf = True
+        _n_inf_attempts = 0
+        _max_inf_attempts = 10
+        while result_is_inf:
+            result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
+            result_is_inf = np.isinf(result_alt_t.fun) or np.isnan(result_alt_t.fun)
+            if result_is_inf:
+                _n_inf_attempts += 1
+                # Diagnose why the seed produces inf: check for zero/negative lambda values
+                _lambda_at_seed = lambda_fn(params0_alt[:n_lam], bin_centers)
+                _zero_bins = np.where(_lambda_at_seed <= 0)[0]
+                _data_in_zero_bins = counts[_zero_bins] if len(_zero_bins) > 0 else []
+                print(f"[DEBUG inf alt] attempt {_n_inf_attempts}: fun={result_alt_t.fun}, x={result_alt_t.x}")
+                print(f"  seed lambda zeros at bins: {_zero_bins}, data counts there: {_data_in_zero_bins}")
+                print(f"  counts: {counts}")
+                print(f"  params0_alt: {params0_alt}")
+                if _n_inf_attempts >= _max_inf_attempts:
+                    print(f"[DEBUG] Alt fit stuck at inf after {_max_inf_attempts} attempts — keeping inf result and continuing.")
+                    break
+                # Perturb the seed slightly and retry
+                params0_alt = [v * (1 + 0.1 * np.random.randn()) for v in params0_alt]
+    
+    else:  
+        result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
+
+
+
+
+    
+    
 
     # Format results
     null_m2L = result_null_t.fun
@@ -372,26 +455,7 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     null_k = result_null_t.x[-1] if profile_null_k else 0.0
 
 
-    # from rikabplotlib.plot_utils import newplot, hist_with_errors, hist_with_outline
-    # import matplotlib.pyplot as plt
-
-    
-    # fig, ax = newplot("full", use_tex=False)
-    # plt.hist(data[:,0], bins = bins, histtype = 'stepfilled', color = 'gray', label = "Toy data", alpha = 0.5)
-    # plt.plot(bin_centers, lambda_fn(null_lambda_coeffs, bin_centers), color = 'blue')
-    # plt.plot(bin_centers, lambda_fn(alt_lambda_coeffs, bin_centers) + result_alt_t.x[n_lam], color = 'red')
-    # plt.xlabel('Mass [GeV]')
-    # plt.ylabel('Events')
-    # plt.legend()
-    # plt.savefig("mass2")
-    # plt.close()
-    # if null_m2L - alt_m2L > 100:
-    #     t = 0
-    # else:
-    #     t = null_m2L - alt_m2L]
-    #print(null_lambda_coeffs)
-    #print(null_m2L, alt_m2L, null_m2L-alt_m2L, result_alt_t.x[n_lam + n_alp] * len(middle_bin_indices))
-    t = null_m2L - alt_m2L
+    t = max(null_m2L - alt_m2L, 0.0)
 
     
 
@@ -407,11 +471,27 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
                  "alt_kappa_coeffs": result_alt_t.x[n_lam : n_lam + n_alp],
                  "alt_lambdaS": result_alt_t.x[n_lam + n_alp] * len(middle_bin_indices),
                  "alt_k": alt_k,
+
                  "alt_m2L": result_alt_t.fun,
                  "t": t}
 
+    if not np.isfinite(t) :
+        from rikabplotlib.plot_utils import newplot
+        import matplotlib.pyplot as plt
+        fig, ax = newplot("full", use_tex=False)
+        plt.hist(data[:,0], bins=bins, histtype='stepfilled', color='gray', label="Toy data", alpha=0.5)
+        plt.plot(bin_centers, lambda_fn(null_lambda_coeffs, bin_centers), color='blue', label="null")
+        plt.plot(bin_centers, lambda_fn(alt_lambda_coeffs, bin_centers) + result_alt_t.x[n_lam], color='red', label="alt")
+        plt.xlabel('Mass [GeV]')
+        plt.ylabel('Events')
+        plt.legend()
+        plt.savefig("bad_fit_debug")
+        plt.close()
 
-    t = null_m2L - alt_m2L
+        for key in info_dict.keys():
+            print(key, info_dict[key])
+        exit()
+
     return t, info_dict
 
 

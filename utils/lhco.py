@@ -125,12 +125,12 @@ def pull_total_data(MU, TRIAL, BACKGROUND):
     data = np.concatenate([data[:,-1].reshape(-1,1), data[:,0:-1]], axis=1)
     return data, std_scaler, mm_scaler
 
-def generate_IAD_data(MU, TRIAL, oversample, mode, std_scaler, mm_scaler):
+def generate_IAD_data(MU, TRIAL, BACKGROUND, oversample, mode, std_scaler, mm_scaler):
 
     PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
     #PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
 
-    SR_data = pull_SR_data(MU, TRIAL)
+    SR_data = pull_SR_data(MU, TRIAL, BACKGROUND)
 
     if mode == "iad":
         bkg_samples = np.load(f"{PATH_TO_DATA}/bkg_IAD_oversample_{oversample}.npy")

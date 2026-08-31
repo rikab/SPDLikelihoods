@@ -136,7 +136,7 @@ def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices):
         # shape_vals = (1 - xx_m)**shape_params[0] / xx_m**(shape_params[1] + shape_params[2]*lx + shape_params[3]*lx**2)
         # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
         # x0 = [max(p0, 1.0)] + shape_params
-        x0 = [1, 1, 1, 0, 0]
+        x0 = [10, 1, 4, 0, 0]
         bounds = [(0.0, None), (0.0, None), (None, None), (None, None), (None, None)]
 
     elif lambda_fn == ATLAS_bkg_6:
@@ -287,7 +287,24 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
         cf_upper = [x[1] if x[1] is not None else  np.inf for x in lambda_bounds]
 
 
-        popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf', max_nfev=50000)
+        if REPEAT_FITS:
+            _pre_fit_success = False
+            _n_pre_attempts = 0
+            _max_pre_attempts = 10
+            _p0 = list(p0)
+            while not _pre_fit_success:
+                try:
+                    popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=_p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=50000)
+                    _pre_fit_success = True
+                except RuntimeError:
+                    _n_pre_attempts += 1
+                    if _n_pre_attempts >= _max_pre_attempts:
+                        print(f"[DEBUG] Pre-fit curve_fit failed after {_max_pre_attempts} attempts — using last p0 as seed.")
+                        popt = _p0
+                        break
+                    _p0 = [v * (1 + 0.1 * np.random.randn()) for v in _p0]
+        else:
+            popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf', max_nfev=50000)
         lambda_x0 = list(popt)
 
     else:

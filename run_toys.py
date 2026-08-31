@@ -80,7 +80,7 @@ def main():
     parser = argparse.ArgumentParser(description="Run toy pseudoexperiments and save all results.")
 
     # Model options
-    parser.add_argument("--mode", default="gaussian", choices=["gaussian", "binary", "rayleigh"], help="toy model")
+    parser.add_argument("--mode", default="gaussian", choices=["gaussian", "bump", "rayleigh"], help="toy model")
     parser.add_argument("--C", type=float, default=None, help="separation parameter C (defaults per mode)")
 
     # Signal and background options
@@ -211,7 +211,7 @@ def main():
 # ###################################
 
 # Generate one toy and its weights
-def generate_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'binary'):
+def generate_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian'):
 
     # Get the bin info
     current_bin_info = bin_info()
@@ -232,7 +232,7 @@ def generate_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'binary'):
 
 
 # Generate one toy and run all the tests on it
-def run_single_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'binary', N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None):
+def run_single_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None):
 
     data_samples, ells, rs = generate_toy(true_S, true_B, true_C, rrm_noise, mode)
     return run_tests(data_samples, ells, rs, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, true_C, mode)
@@ -366,7 +366,7 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
 
 
 # Function to loop over the above thing and format nicely
-def run_toys(N_toys, true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'binary', N_lambdas = 0, N_kappas = 0, kmode = "fixed", skip_bdt = False, fpr_grid = None, checkpoint_path = None, fingerprint = None, checkpoint_every = 100):
+def run_toys(N_toys, true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 0, N_kappas = 0, kmode = "fixed", skip_bdt = False, fpr_grid = None, checkpoint_path = None, fingerprint = None, checkpoint_every = 100):
 
     global bdt_weight_log, bdt_loss_log
 

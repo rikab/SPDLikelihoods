@@ -610,11 +610,25 @@ def curve_fit_m_inv(
     kappa_pin = 1.0
 
     lambda_x0 = [np.mean(counts)] + [0.0] * N_lambda
+    lambda_bounds = [(0.0, None)] + [(None, None)] * N_lambda
+
+    sb_mask = np.ones(len(bin_centers), dtype=bool)
+    sb_mask[middle_bin_indices] = False
+
+    def pre_fit_func(x, *coeffs):
+        return poly_background(list(coeffs), x)
+
+    p0 = lambda_x0
+    cf_lower = [x[0] if x[0] is not None else -np.inf for x in lambda_bounds]
+    cf_upper = [x[1] if x[1] is not None else  np.inf for x in lambda_bounds]
+
+    popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=50000)
+    lambda_x0 = list(popt)
+
     kappa_x0 = [kappa_pin] + [0.0] * N_kappa
     x0_null = lambda_x0 + kappa_x0
 
     # Bounds. kappa is pinned by equal bounds, fixed kmode drops the trailing k
-    lambda_bounds = [(0.0, None)] + [(None, None)] * N_lambda
     kappa_bounds = [(kappa_pin, kappa_pin)] + [(0.0, 0.0)] * N_kappa
     null_bounds = lambda_bounds + kappa_bounds
 

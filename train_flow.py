@@ -25,7 +25,7 @@ parser.add_argument("--N_LAMBDA", type=int, default=11, help="Number of lambda p
 
 parser.add_argument("--MU", type=str, default="0", help="mu value")
 parser.add_argument("--TRIAL", type=int, default=0, help="trial index")
-parser.add_argument("--B", type=str, default="10000", help="mu value")
+parser.add_argument("--B", type=str, default="121352", help="mu value")
 
 
 parser.add_argument("--TRAIN", action="store_true", help="Zuko model ID")
@@ -251,8 +251,10 @@ if args.SAMPLE:
     std_importance = importances.std(axis=0)
 
     if (tmp[0] > 0.55) or (tmp[0] < 0.45):
-        print(f"ERROR: BDT AUC is too bad")
+        print(f"ERROR: BDT AUC is too bad {tmp[0]:.4f}")
         exit()
+    else:
+        print(f"BDT AUC is {tmp[0]:.4f} ± {tmp[1]:.4f}, best epoch list: {tmp[2]}. Ok to make samples")
     # save out stats to a text file
     with open(f"{models_dir}/bdt_stats.txt", "w") as f:
         f.write(f"mean auc: {tmp[0]:.4f}\n")

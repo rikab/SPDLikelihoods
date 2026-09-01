@@ -1,4 +1,6 @@
 # Generic imports
+import os
+
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.stats import chi2, wasserstein_distance
@@ -20,9 +22,9 @@ np.seterr(divide='ignore', over='ignore', invalid='ignore')
 parser = argparse.ArgumentParser()
 parser.add_argument("--OVERSAMPLE", type=int, default=1)
 parser.add_argument("--N_TRIALS", type=int, default=1000)
-parser.add_argument("--BACKGROUND", type=int, default=1000)#121352)
+parser.add_argument("--BACKGROUND", type=int, default=121352)#121352)
 parser.add_argument("--MU", type=int, default=0)
-parser.add_argument("--FIT_FUNC", type=str, default="ATLAS_bkg_6")
+parser.add_argument("--FIT_FUNC", type=str, default="poly_background_11")
 parser.add_argument("--NUM_BINS_TOTAL", type=int, default=225)
 parser.add_argument("--NUM_BINS_SR", type=int, default=75)
 
@@ -49,6 +51,9 @@ ff_dict = {
 }
 
 plots_dir = f"plots_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}"
+if not os.path.exists(plots_dir):
+    os.makedirs(plots_dir)
+    
 
 fit_function = ff_dict[args.FIT_FUNC]
 if args.FIT_FUNC == "poly_background_5":

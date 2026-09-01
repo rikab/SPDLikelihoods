@@ -1,0 +1,3 @@
+PATH_TO_LHCO_ORIG: /project/rmastand/LHCO/events_anomalydetection_v2.features.h5
+PATH_TO_LHCO_EXTRA_BKG: /project/rmastand/LHCO/events_anomalydetection_qcd_extra_inneronly_features.h5
+PATH_TO_PSEUDOEXPERIMENTS_OUTPUT: /scratch/midway3/rmastand/poisson_likelihoods/lhco_studies/

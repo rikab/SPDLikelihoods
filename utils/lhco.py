@@ -2,6 +2,10 @@ import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler, MinMaxScaler
 
+import yaml
+with open("configs.yaml", "r") as f:
+    configs = yaml.safe_load(f)
+
 def get_data_instantiations(
     mu, 
     B, 
@@ -62,21 +66,21 @@ def get_data_instantiations(
     stats_dict["S_instantiation_SB"] = S_instantiation_SB
 
     
-    bkg_samples_SR_indices = np.random.choice(bkg_pool[SR_mask_bkg].shape[0], size=B_instantiation_SR, replace=True)
+    bkg_samples_SR_indices = np.random.choice(bkg_pool[SR_mask_bkg].shape[0], size=B_instantiation_SR, replace=False)
     bkg_samples_SR = bkg_pool.loc[SR_mask_bkg].iloc[bkg_samples_SR_indices]
-    bkg_samples_SB_indices = np.random.choice(bkg_pool[SB_mask_bkg].shape[0], size=B_instantiation_SB, replace=True)
+    bkg_samples_SB_indices = np.random.choice(bkg_pool[SB_mask_bkg].shape[0], size=B_instantiation_SB, replace=False)
     bkg_samples_SB = bkg_pool.loc[SB_mask_bkg].iloc[bkg_samples_SB_indices]
 
     oversampled_IAD_dict = {}
 
     for o in oversample_values:
-        extra_bkg_samples_SR_indices = np.random.choice(extra_bkg_pool[SR_mask_extra_bkg].shape[0], size=o*B_instantiation_SR, replace=True)
+        extra_bkg_samples_SR_indices = np.random.choice(extra_bkg_pool[SR_mask_extra_bkg].shape[0], size=o*B_instantiation_SR, replace=False)
         extra_bkg_samples_SR = extra_bkg_pool.loc[SR_mask_extra_bkg].iloc[extra_bkg_samples_SR_indices]
         oversampled_IAD_dict[o] = extra_bkg_samples_SR
     
-    sig_samples_SR_indices = np.random.choice(sig_pool[SR_mask_sig].shape[0], size=S_instantiation_SR, replace=True)
+    sig_samples_SR_indices = np.random.choice(sig_pool[SR_mask_sig].shape[0], size=S_instantiation_SR, replace=False)
     sig_samples_SR = sig_pool.loc[SR_mask_sig].iloc[sig_samples_SR_indices]
-    sig_samples_SB_indices = np.random.choice(sig_pool[SB_mask_sig].shape[0], size=S_instantiation_SB, replace=True)
+    sig_samples_SB_indices = np.random.choice(sig_pool[SB_mask_sig].shape[0], size=S_instantiation_SB, replace=False)
     sig_samples_SB = sig_pool.loc[SB_mask_sig].iloc[sig_samples_SB_indices]
 
     return bkg_samples_SR, bkg_samples_SB, sig_samples_SR, sig_samples_SB, oversampled_IAD_dict, stats_dict
@@ -86,7 +90,7 @@ def get_data_instantiations(
 
 
 def pull_SR_data(MU, TRIAL, BACKGROUND):
-    PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
+    PATH_TO_DATA = f"{configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
     #PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
     SR_bkg = np.load(f"{PATH_TO_DATA}/bkg_samples_SR.npy")
     SR_sig = np.load(f"{PATH_TO_DATA}/sig_samples_SR.npy")
@@ -98,7 +102,7 @@ def pull_SR_data(MU, TRIAL, BACKGROUND):
 
 
 def pull_total_data(MU, TRIAL, BACKGROUND):
-    PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
+    PATH_TO_DATA = f"{configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
     #PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
     SR_bkg = np.load(f"{PATH_TO_DATA}/bkg_samples_SR.npy")
     SR_sig = np.load(f"{PATH_TO_DATA}/sig_samples_SR.npy")
@@ -127,7 +131,7 @@ def pull_total_data(MU, TRIAL, BACKGROUND):
 
 def generate_IAD_data(MU, TRIAL, BACKGROUND, oversample, mode, std_scaler, mm_scaler):
 
-    PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
+    PATH_TO_DATA = f"{configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
     #PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
 
     SR_data = pull_SR_data(MU, TRIAL, BACKGROUND)

@@ -90,7 +90,9 @@ def get_data_instantiations(
 
 
 def pull_SR_data(MU, TRIAL, BACKGROUND):
-    PATH_TO_DATA = f"{configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
+
+    tmp = configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]
+    PATH_TO_DATA = f"{tmp}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
     #PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
     SR_bkg = np.load(f"{PATH_TO_DATA}/bkg_samples_SR.npy")
     SR_sig = np.load(f"{PATH_TO_DATA}/sig_samples_SR.npy")
@@ -102,7 +104,8 @@ def pull_SR_data(MU, TRIAL, BACKGROUND):
 
 
 def pull_total_data(MU, TRIAL, BACKGROUND):
-    PATH_TO_DATA = f"{configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
+    tmp = configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]
+    PATH_TO_DATA = f"{tmp}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
     #PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
     SR_bkg = np.load(f"{PATH_TO_DATA}/bkg_samples_SR.npy")
     SR_sig = np.load(f"{PATH_TO_DATA}/sig_samples_SR.npy")
@@ -131,7 +134,8 @@ def pull_total_data(MU, TRIAL, BACKGROUND):
 
 def generate_IAD_data(MU, TRIAL, BACKGROUND, oversample, mode, std_scaler, mm_scaler):
 
-    PATH_TO_DATA = f"{configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
+    tmp = configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]
+    PATH_TO_DATA = f"{tmp}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
     #PATH_TO_DATA = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data_toy/B_{BACKGROUND}/trial_{TRIAL}/"
 
     SR_data = pull_SR_data(MU, TRIAL, BACKGROUND)

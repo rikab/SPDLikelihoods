@@ -10,7 +10,7 @@ def score_to_ratio(scores):
 
 
 # ensemble of BDT classifiers: fit on train/val, return raw ensemble-mean scores on the test set plus optional template/grid sets and histories
-def bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, X_test, hyperparams_dict, X_template=None, X_grid=None, return_history=False):
+def bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, X_test, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1):
 
     # running-sum ensemble means, so a 1e6-event toy holds no 1e6 x n_ensemble score array
     n_ensemble = hyperparams_dict["n_ensemble"]
@@ -24,7 +24,7 @@ def bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, X_test, hyperpara
 
     for i_tree in range(n_ensemble):
 
-        # one ensemble member, seeded by its index
+        # one ensemble member, seeded by trial seed and member index
         bst_i = xgb.XGBClassifier(
             n_estimators=hyperparams_dict["n_estimators"],
             max_depth=hyperparams_dict["max_depth"],
@@ -36,7 +36,7 @@ def bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, X_test, hyperpara
             sampling_method=hyperparams_dict["sampling_method"],
             tree_method="hist",
             objective="binary:logistic",
-            random_state=i_tree + 1,
+            random_state=seed * 1000 + i_tree,
             n_jobs=1,
             eval_metric="logloss")
 

@@ -21,7 +21,9 @@ np.seterr(divide='ignore', over='ignore', invalid='ignore')
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--OVERSAMPLE", type=int, default=1)
-parser.add_argument("--N_TRIALS", type=int, default=1000)
+parser.add_argument("--TRIAL_START", type=int, default=0)
+parser.add_argument("--TRIAL_STOP", type=int, default=1000)
+
 parser.add_argument("--BACKGROUND", type=int, default=121352)#121352)
 parser.add_argument("--MU", type=int, default=0)
 parser.add_argument("--FIT_FUNC", type=str, default="poly_background_11")
@@ -31,11 +33,13 @@ parser.add_argument("--NUM_BINS_SR", type=int, default=75)
 #parser.add_argument("--PLOTS_DIR", type=str, default="plots_335_75")
 
 parser.add_argument("--MODE", type=str, default="iad")
+parser.add_argument("--STAGE", type=str, default="run", choices=["run", "consolidate"])
 
 
 args = parser.parse_args()
 n_bins = args.NUM_BINS_TOTAL
 n_sr_bins = args.NUM_BINS_SR # 15*5 # should be odd
+N_TRIALS = args.TRIAL_STOP - args.TRIAL_START
 
 ff_dict = {
     "poly_background_5":poly_background,
@@ -69,8 +73,9 @@ else:
 
 # Toy settings
 
+
+
 OVERSAMPLE = args.OVERSAMPLE
-N_TRIALS = args.N_TRIALS
 MODE = args.MODE
 MU = args.MU
 background = args.BACKGROUND
@@ -79,10 +84,6 @@ signal = MU / (1 - MU) * background
 # Fit settings
 
 n_alphas = 0
-
-# Seed
-seed = 0
-np.random.seed(seed)
 
 # Geometry
 
@@ -151,7 +152,7 @@ TEST_NAMES = ["Poisson",
 
 
 # Run all the tests on one dataset
-def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5, TRIAL=0):
+def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5, TRIAL=0, seed=1):
 
     # bin info for the fits, from the module geometry
     current_bin_info = bin_info()
@@ -210,7 +211,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas =
     X_train, Y_train, w_train, X_val, Y_val, w_val, X_template = generate_IAD_data(MU, TRIAL, background, oversample, mode, std_scaler, mm_scaler)
 
     # raw BDT scores on the toy data and the held-out S=0 template, plus the weight grid when logging
-    bdt_out = bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, data_samples[:, 1:], hyperparams_dict, X_template=X_template)
+    bdt_out = bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, data_samples[:, 1:], hyperparams_dict, X_template=X_template, seed=seed)
 
     # scores to density ratios
     bdt_rs = score_to_ratio(bdt_out["scores"])
@@ -265,149 +266,146 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas =
 # Generate one toy and run all the tests on it
 def run_single_toy(MU, TRIAL, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None, mode=MODE, oversample=OVERSAMPLE):
 
+    seed = TRIAL + 1
+    np.random.seed(seed)
     data_samples, std_scaler, mm_scaler = pull_total_data(MU, TRIAL, background)
-    return run_tests(data_samples, None, None, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, mode, oversample, TRIAL)
+    return run_tests(data_samples, None, None, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, mode, oversample, TRIAL, seed=seed)
 
 
-# Example of running a single toy and all the tests on it
-output = run_single_toy(MU, 0, N_lambdas = n_lambdas, N_kappas = n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID, mode=MODE, oversample=OVERSAMPLE)
+import pickle
 
-results_dict = {}
-for TRIAL in tqdm(range(N_TRIALS)):
-
-    # run one toy and append its per-test info dicts
-    result = run_single_toy(MU, TRIAL, N_lambdas = n_lambdas, N_kappas = n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID)
-    for key in result:
-        results_dict.setdefault(key, []).append(result[key])
-
-# Consolidate the results across many toys
-results_dict_consolidated = {key: consolidate_dicts(results_dict[key]) for key in results_dict}
+def trial_path(trial):
+    return f"{plots_dir}/trial_B{args.BACKGROUND}_MU{args.MU}_func{args.FIT_FUNC}_mode{args.MODE}_oversample{args.OVERSAMPLE}_{trial}.pkl"
 
 
+# ============================================================
+# PART 1: RUN RESULTS
+# Run each toy, compute test statistics, save one pickle per trial
+# ============================================================
 
-print("Test results:")
-for test_name, test_info in output.items():
-    print(f"{test_name}: m2L = {test_info['null_m2L']:.3f}, p-value = {chi2.sf(test_info['null_m2L']-test_info['alt_m2L'], df=1):.3e}") 
+if args.STAGE == "run":
 
-
-# Make plots of the fits for the single toy
-
-
-    
-
-# Get the bin info
-current_bin_info = bin_info()
+    for TRIAL in tqdm(range(args.TRIAL_START, args.TRIAL_STOP), desc="Running toys"):
+        result = run_single_toy(MU, TRIAL, N_lambdas = n_lambdas, N_kappas = n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID)
+        with open(trial_path(TRIAL), "wb") as f:
+            pickle.dump(result, f)
 
 
-# analysis for each test
+    print(f"Saved {args.TRIAL_STOP - args.TRIAL_START} trial pickles to {plots_dir}/")
 
-for test_name in output.keys():
 
-    
-    # Get the null and alt fits for the Poisson test
-    test_info = output[test_name]
-    
-    test_t_raw = results_dict_consolidated[test_name]["t"]
-    n_bad_t = int(np.sum(~np.isfinite(test_t_raw)))
-    test_t = test_t_raw[np.isfinite(test_t_raw)]
-    
+# ============================================================
+# PART 2: CONSOLIDATE RESULTS
+# Load per-trial pickles for TRIAL_START..TRIAL_STOP,
+# consolidate across toys, generate plots
+# ============================================================
+
+elif args.STAGE == "consolidate":
+
+    results_dict = {}
+    for TRIAL in tqdm(range(args.TRIAL_START, args.TRIAL_STOP), desc="Loading trials"):
+        with open(trial_path(TRIAL), "rb") as f:
+            result = pickle.load(f)
+        for key in result:
+            results_dict.setdefault(key, []).append(result[key])
+    print(f"Loaded {args.TRIAL_STOP - args.TRIAL_START} trials from {plots_dir}/")
+
+    results_dict_consolidated = {key: consolidate_dicts(results_dict[key]) for key in results_dict}
+
+    current_bin_info = bin_info()
+
     def reference_sample(n):
         u = (np.arange(n) + 0.5) / n
         return np.concatenate([np.zeros(n), chi2.ppf(u, 1)])
-    safe_test_name = test_name.replace("$", "").replace("\\", "").replace("{", "").replace("}", "")
-    string = f"n_trials_{args.N_TRIALS}_B_{args.BACKGROUND}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_test_{safe_test_name}"
-    
-    
-    
-    
-    
-    # mass histogram
-    fig, ax = newplot("full", use_tex=use_tex)
-    plt.hist(data_samples[:,0], bins = bins, histtype = 'stepfilled', color = 'gray', label = "Toy data", alpha = 0.5)
-    plt.plot(bin_centers, fit_function(test_info["null_lambda_coeffs"], bin_centers), color = 'blue', label = f"Null fit, $\hat{{\lambda}}_B$ = {test_info['null_lambdaB']:.2f}")
-    plt.plot(bin_centers, fit_function(test_info["alt_lambda_coeffs"], bin_centers), color = 'red', label = f"Alt fit, $\hat{{\lambda}}_B$ = {test_info['alt_lambdaB']:.2f}, $\hat{{\lambda}}_S$ = {test_info['alt_lambdaS']:.2f}")
-    plt.xlabel('Mass [GeV]')
-    plt.ylabel('Events')
-    plt.legend()
-    plt.savefig(f"{plots_dir}/{string}_mass")
-    plt.close()
-    
-    
-    
-    # # pull plot
-    # fig, ax = newplot("full", use_tex=use_tex)
-    
-    # plt.axhline(0, color='black')
-    # plt.axhline(-1, color='grey')
-    # plt.axhline(1, color='grey')
-    # data_counts, _ = np.histogram(data_samples[:, 0], bins=bins)
-    # null_fit = fit_function(poisson_info["null_lambda_coeffs"], bin_centers)
-    # pull = (data_counts - null_fit) / np.sqrt(null_fit)
-    # pull_err = np.sqrt(data_counts) / np.sqrt(null_fit)
-    # plt.errorbar(bin_centers, pull,yerr=pull_err,fmt='o',)
-    # plt.xlabel('Mass [GeV]')
-    # plt.ylabel('pull')
-    # plt.savefig(f"{plots_dir}/{string}_pull")
-    # plt.close()
-    
-    # total = len(pull)
-    # within_1sig = np.sum((pull >= -1) & (pull <= 1))
-    # within_2sig = np.sum((pull >= -2) & (pull <= 2))
-    # within_3sig = np.sum((pull >= -3) & (pull <= 3))
-    
-    
-    # Test Stat
-    fig, ax = newplot("full", use_tex=use_tex)
-    plt.hist(test_t, bins = 100, histtype = 'stepfilled', color = 'gray', label = test_name, alpha = 0.5, density=True)
-    # plt.hist(results_dict_consolidated["BDT-$r$-Weights"]["t"], bins = 30, histtype = 'stepfilled', color = 'blue', label = "BDT-$r$-Weights", alpha = 0.5)
-    # plt.hist(results_dict_consolidated["BDT-$\ell$-Weights"]["t"], bins = 30, histtype = 'stepfilled', color = 'red', label = "BDT-$\ell$-Weights", alpha = 0.5)
-    x = np.linspace(0, np.max(test_t), 300)
-    plt.plot(x, chi2(1).pdf(x)*0.5, label="target")
-    plt.yscale("log")
-    plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
-    plt.savefig(f"{plots_dir}/{string}_results")
-    plt.close()
-    
-    
-    # plot the cdf
-    fig, ax = newplot("full", use_tex=use_tex)
-    
-    
-    t = np.sort(test_t)
-    y = np.arange(1, len(t) + 1) / len(t)
-    
-    ax.step(t, y, where="post", label=test_name)
-    x = np.linspace(0, np.max(test_t), 300)
-    plt.plot(x, 0.5+chi2(1).cdf(x)*0.5, label="target")
-    #plt.yscale("log")
-    plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
-    plt.savefig(f"{plots_dir}/{string}_cdf")
-    plt.close()
-    
-    
-    
-    
-    with open(f"{plots_dir}/{string}.txt", "w") as ofile:
-        n_t = len(test_t)
-        se_mean = np.std(test_t) / np.sqrt(n_t)
-        se_median = np.sqrt(np.pi / 2) * np.std(test_t) / np.sqrt(n_t)
-        ofile.write(f"Mean: {np.mean(test_t):.6f} +/- {se_mean:.6f}\n")
-        ofile.write(f"Median: {np.median(test_t):.6f} +/- {se_median:.6f}\n")
-        ofile.write(f"W1: {wasserstein_distance(test_t, reference_sample(len(test_t)))}\n")
-        ofile.write(f"\ncoeffs null: " + ", ".join([str(x) for x in test_info["null_lambda_coeffs"]]))
-        ofile.write(f"\ncoeffs alt: " + ", ".join([str(x) for x in test_info["alt_lambda_coeffs"]]))
-        ofile.write("\nnull LL: " + str(test_info["null_m2L"]))
-        ofile.write("\nalt LL: " + str(test_info["alt_m2L"]))
-        ofile.write("\n")
-        # ofile.write(f"\nwithin 1sig: {within_1sig/total}")
-        # ofile.write(f"\nwithin 2sig: {within_2sig/total}")
-        # ofile.write(f"\nwithin 3sig: {within_3sig/total}")
-        # ofile.write(f"\ntotal: {total}")
-        ofile.write(f"\nn_bad_t: {n_bad_t} / {args.N_TRIALS}")
-        ofile.write(f"\ntest_t: {test_t[:10]}")
 
-    trial_ts = np.array([[i, float(t)] for i, t in enumerate(test_t_raw)])
-    np.savetxt(f"{plots_dir}/{string}_trials.txt", trial_ts, fmt=["% d", "%.8e"], header="n_trial t")
+    for test_name in results_dict.keys():
+
+        test_info = results_dict[test_name][0]
+
+        test_t_raw = results_dict_consolidated[test_name]["t"]
+        n_bad_t = int(np.sum(~np.isfinite(test_t_raw)))
+        test_t = test_t_raw[np.isfinite(test_t_raw)]
+
+        safe_test_name = test_name.replace("$", "").replace("\\", "").replace("{", "").replace("}", "")
+        string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_test_{safe_test_name}"
+
+        # mass histogram
+        fig, ax = newplot("full", use_tex=use_tex)
+        plt.hist(data_samples[:,0], bins = bins, histtype = 'stepfilled', color = 'gray', label = "Toy data", alpha = 0.5)
+        plt.plot(bin_centers, fit_function(test_info["null_lambda_coeffs"], bin_centers), color = 'blue', label = f"Null fit, $\hat{{\lambda}}_B$ = {test_info['null_lambdaB']:.2f}")
+        plt.plot(bin_centers, fit_function(test_info["alt_lambda_coeffs"], bin_centers), color = 'red', label = f"Alt fit, $\hat{{\lambda}}_B$ = {test_info['alt_lambdaB']:.2f}, $\hat{{\lambda}}_S$ = {test_info['alt_lambdaS']:.2f}")
+        plt.xlabel('Mass [GeV]')
+        plt.ylabel('Events')
+        plt.legend()
+        plt.savefig(f"{plots_dir}/{string}_mass")
+        plt.close()
+
+        # # pull plot
+        # fig, ax = newplot("full", use_tex=use_tex)
+
+        # plt.axhline(0, color='black')
+        # plt.axhline(-1, color='grey')
+        # plt.axhline(1, color='grey')
+        # data_counts, _ = np.histogram(data_samples[:, 0], bins=bins)
+        # null_fit = fit_function(poisson_info["null_lambda_coeffs"], bin_centers)
+        # pull = (data_counts - null_fit) / np.sqrt(null_fit)
+        # pull_err = np.sqrt(data_counts) / np.sqrt(null_fit)
+        # plt.errorbar(bin_centers, pull,yerr=pull_err,fmt='o',)
+        # plt.xlabel('Mass [GeV]')
+        # plt.ylabel('pull')
+        # plt.savefig(f"{plots_dir}/{string}_pull")
+        # plt.close()
+
+        # total = len(pull)
+        # within_1sig = np.sum((pull >= -1) & (pull <= 1))
+        # within_2sig = np.sum((pull >= -2) & (pull <= 2))
+        # within_3sig = np.sum((pull >= -3) & (pull <= 3))
+
+        # Test Stat
+        fig, ax = newplot("full", use_tex=use_tex)
+        plt.hist(test_t, bins = 100, histtype = 'stepfilled', color = 'gray', label = test_name, alpha = 0.5, density=True)
+        # plt.hist(results_dict_consolidated["BDT-$r$-Weights"]["t"], bins = 30, histtype = 'stepfilled', color = 'blue', label = "BDT-$r$-Weights", alpha = 0.5)
+        # plt.hist(results_dict_consolidated["BDT-$\ell$-Weights"]["t"], bins = 30, histtype = 'stepfilled', color = 'red', label = "BDT-$\ell$-Weights", alpha = 0.5)
+        x = np.linspace(0, np.max(test_t), 300)
+        plt.plot(x, chi2(1).pdf(x)*0.5, label="target")
+        plt.yscale("log")
+        plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
+        plt.savefig(f"{plots_dir}/{string}_results")
+        plt.close()
+
+        # plot the cdf
+        fig, ax = newplot("full", use_tex=use_tex)
+        t = np.sort(test_t)
+        y = np.arange(1, len(t) + 1) / len(t)
+        ax.step(t, y, where="post", label=test_name)
+        x = np.linspace(0, np.max(test_t), 300)
+        plt.plot(x, 0.5+chi2(1).cdf(x)*0.5, label="target")
+        #plt.yscale("log")
+        plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
+        plt.savefig(f"{plots_dir}/{string}_cdf")
+        plt.close()
+
+        with open(f"{plots_dir}/{string}.txt", "w") as ofile:
+            n_t = len(test_t)
+            se_mean = np.std(test_t) / np.sqrt(n_t)
+            se_median = np.sqrt(np.pi / 2) * np.std(test_t) / np.sqrt(n_t)
+            ofile.write(f"Mean: {np.mean(test_t):.6f} +/- {se_mean:.6f}\n")
+            ofile.write(f"Median: {np.median(test_t):.6f} +/- {se_median:.6f}\n")
+            ofile.write(f"W1: {wasserstein_distance(test_t, reference_sample(len(test_t)))}\n")
+            ofile.write(f"\ncoeffs null: " + ", ".join([str(x) for x in test_info["null_lambda_coeffs"]]))
+            ofile.write(f"\ncoeffs alt: " + ", ".join([str(x) for x in test_info["alt_lambda_coeffs"]]))
+            ofile.write("\nnull LL: " + str(test_info["null_m2L"]))
+            ofile.write("\nalt LL: " + str(test_info["alt_m2L"]))
+            ofile.write("\n")
+            # ofile.write(f"\nwithin 1sig: {within_1sig/total}")
+            # ofile.write(f"\nwithin 2sig: {within_2sig/total}")
+            # ofile.write(f"\nwithin 3sig: {within_3sig/total}")
+            # ofile.write(f"\ntotal: {total}")
+            ofile.write(f"\nn_bad_t: {n_bad_t} / {N_TRIALS}")
+            ofile.write(f"\ntest_t: {test_t[:10]}")
+
+        trial_ts = np.array([[i, float(t)] for i, t in enumerate(test_t_raw)])
+        np.savetxt(f"{plots_dir}/{string}_trials.txt", trial_ts, fmt=["% d", "%.8e"], header="n_trial t")
 
 
         

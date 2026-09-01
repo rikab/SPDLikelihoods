@@ -35,7 +35,7 @@ parser.add_argument("--UNBLIND", action="store_true", help="Zuko model ID")
 
 args = parser.parse_args()
 
-with open("configs/configs.yaml", "r") as f:
+with open("configs.yaml", "r") as f:
     configs = yaml.safe_load(f)
 
 
@@ -49,8 +49,8 @@ device = torch.device( "cuda" if torch.cuda.is_available() else "cpu")
 print( "Using device: " + str( device ), flush=True)
 
 
-
-data_dir = f"{configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]}/B_{args.B}/mu_{args.MU}/trial_{args.TRIAL}/"
+tmp = configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]
+data_dir = f"{tmp}/B_{args.B}/mu_{args.MU}/trial_{args.TRIAL}/"
 models_dir = f"{data_dir}/seed{args.SEED}"
 Path(models_dir).mkdir(parents=True, exist_ok=True)
 

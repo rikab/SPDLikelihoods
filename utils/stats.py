@@ -246,7 +246,7 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
         null_x0 = (0, 1)
 
     # Legendre default, otherwise the lambda seed is a list or a function of null_x0
-    legendre_lambda = lambda_fn is poly_background
+    legendre_lambda = lambda_fn is None or lambda_fn is poly_background
     if legendre_lambda:
         lambda_fn = poly_background
         lambda_x0 = [null_x0[0]] + [0.0] * N_lambda

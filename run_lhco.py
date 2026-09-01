@@ -19,7 +19,7 @@ np.seterr(divide='ignore', over='ignore', invalid='ignore')
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--OVERSAMPLE", type=int, default=1)
-parser.add_argument("--N_TRIALS", type=int, default=100)
+parser.add_argument("--N_TRIALS", type=int, default=1000)
 parser.add_argument("--BACKGROUND", type=int, default=1000)#121352)
 parser.add_argument("--MU", type=int, default=0)
 parser.add_argument("--FIT_FUNC", type=str, default="ATLAS_bkg_6")

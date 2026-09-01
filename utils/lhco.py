@@ -147,7 +147,7 @@ def generate_IAD_data(MU, TRIAL, BACKGROUND, oversample, mode, std_scaler, mm_sc
     bkg_samples[:,0] = mm_scaler.transform(bkg_samples[:,0].reshape(-1,1)).reshape(-1,)
     SR_data[:,0] = mm_scaler.transform(SR_data[:,0].reshape(-1,1)).reshape(-1,)
 
-    print(f"Data has shape {SR_data.shape}, bkg samples have shape {bkg_samples.shape} (oversampling factor {oversample})")
+    #print(f"Data has shape {SR_data.shape}, bkg samples have shape {bkg_samples.shape} (oversampling factor {oversample})")
 
     SR_data_train, SR_data_val = train_test_split(SR_data, test_size = 0.8)
     bkg_samples_train, bkg_samples_val = train_test_split(bkg_samples, test_size = 0.8)

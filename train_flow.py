@@ -5,6 +5,7 @@ import torch
 import argparse
 from pathlib import Path
 import pickle
+import yaml
 
 from utils.flow import discriminate_data_from_samples, run_training_step, sample_from_flow, get_mass_samples
 from utils.stats import curve_fit_m_inv, poly_background
@@ -19,7 +20,8 @@ parser.add_argument("--NUM_EPOCHS",  type=int, default=1, help="Number of genera
 parser.add_argument("--OVERSAMPLE",  type=int, default=1, help="Number of generated samples per reference row")
 parser.add_argument("--NUM_BDTS", type=int, default=5, help="Zuko model ID")
 parser.add_argument("--SEED", type=int, default=1, help="Zuko model ID")
-parser.add_argument("--NUM_SR_BINS", type=int, default=15, help="Zuko model ID")
+parser.add_argument("--NUM_SR_BINS", type=int, default=75, help="Zuko model ID")
+parser.add_argument("--N_LAMBDA", type=int, default=11, help="Number of lambda parameters")
 
 parser.add_argument("--MU", type=str, default="0", help="mu value")
 parser.add_argument("--TRIAL", type=int, default=0, help="trial index")
@@ -27,11 +29,14 @@ parser.add_argument("--B", type=str, default="10000", help="mu value")
 
 
 parser.add_argument("--TRAIN", action="store_true", help="Zuko model ID")
-parser.add_argument("--EVAL", action="store_true", help="Zuko model ID")
+parser.add_argument("--SAMPLE", action="store_true", help="Zuko model ID")
 parser.add_argument("--UNBLIND", action="store_true", help="Zuko model ID")
 
 
 args = parser.parse_args()
+
+with open("configs/configs.yaml", "r") as f:
+    configs = yaml.safe_load(f)
 
 
 UNBLIND = args.UNBLIND
@@ -44,7 +49,8 @@ device = torch.device( "cuda" if torch.cuda.is_available() else "cpu")
 print( "Using device: " + str( device ), flush=True)
 
 
-data_dir = f"/pscratch/sd/r/rmastand/dimuonAD/lhco_studies/data/B_{args.B}/mu_{args.MU}/trial_{args.TRIAL}/"
+
+data_dir = f"{configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]}/B_{args.B}/mu_{args.MU}/trial_{args.TRIAL}/"
 models_dir = f"{data_dir}/seed{args.SEED}"
 Path(models_dir).mkdir(parents=True, exist_ok=True)
 
@@ -135,12 +141,8 @@ elif args.ZUKO_ID == "MAF":
     flow = zuko.flows.MAF(NUM_FEATURES, NUM_COND_INPUTS, transforms=args.TRANSFORMS, hidden_features=hidden_features).to(device)
 elif args.ZUKO_ID == "NCSF":
     flow = zuko.flows.NCSF(NUM_FEATURES, NUM_COND_INPUTS, transforms=args.TRANSFORMS, hidden_features=hidden_features).to(device)
-elif args.ZUKO_ID == "SOSPF":
-    flow = zuko.flows.SOSPF(NUM_FEATURES, NUM_COND_INPUTS, transforms=args.TRANSFORMS, hidden_features=hidden_features, degree=DEGREE, polynomials=POLYNOMIALS).to(device)
 elif args.ZUKO_ID == "UNAF":
     flow = zuko.flows.UNAF(NUM_FEATURES, NUM_COND_INPUTS, transforms=args.RANSFORMS, hidden_features=hidden_features).to(device)
-elif args.ZUKO_ID == "CNF":
-    flow = zuko.flows.CNF(NUM_FEATURES, NUM_COND_INPUTS, hidden_features=hidden_features, freqs=FREQS).to(device)
 else:
     print("ERROR: Unknown args.ZUKO_ID")
 
@@ -201,7 +203,7 @@ if args.TRAIN:
     plt.close()
 
 
-if args.EVAL:
+if args.SAMPLE:
     # load in the best model
     best_ckpt = torch.load(f"{models_dir}/best_model.pt", weights_only=False)
     flow.load_state_dict(best_ckpt["model_state_dict"])
@@ -286,7 +288,8 @@ if args.EVAL:
 
 
 
-    popt = curve_fit_m_inv(data_to_fit[:,-1], None, SR_LEFT_pp, SR_RIGHT_pp, SB_LEFT_pp, SB_RIGHT_pp, bin_width, N_lambda = 5)
+
+    popt = curve_fit_m_inv(data_to_fit[:,-1], None, SR_LEFT_pp, SR_RIGHT_pp, SB_LEFT_pp, SB_RIGHT_pp, bin_width, N_lambda = args.N_LAMBDA)
     SB_fit = poly_background(popt, bin_centers)
 
     # now draw the samples

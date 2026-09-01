@@ -314,7 +314,8 @@ for test_name in output.keys():
     def reference_sample(n):
         u = (np.arange(n) + 0.5) / n
         return np.concatenate([np.zeros(n), chi2.ppf(u, 1)])
-    string = f"n_trials_{args.N_TRIALS}_B_{args.BACKGROUND}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_test_{test_name}"
+    safe_test_name = test_name.replace("$", "").replace("\\", "").replace("{", "").replace("}", "")
+    string = f"n_trials_{args.N_TRIALS}_B_{args.BACKGROUND}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_test_{safe_test_name}"
     
     
     
@@ -387,8 +388,11 @@ for test_name in output.keys():
     
     
     with open(f"{plots_dir}/{string}.txt", "w") as ofile:
-        ofile.write(f"Mean: {np.mean(test_t)}\n")
-        ofile.write(f"Median: {np.median(test_t)}\n")
+        n_t = len(test_t)
+        se_mean = np.std(test_t) / np.sqrt(n_t)
+        se_median = np.sqrt(np.pi / 2) * np.std(test_t) / np.sqrt(n_t)
+        ofile.write(f"Mean: {np.mean(test_t):.6f} +/- {se_mean:.6f}\n")
+        ofile.write(f"Median: {np.median(test_t):.6f} +/- {se_median:.6f}\n")
         ofile.write(f"W1: {wasserstein_distance(test_t, reference_sample(len(test_t)))}\n")
         ofile.write(f"\ncoeffs null: " + ", ".join([str(x) for x in test_info["null_lambda_coeffs"]]))
         ofile.write(f"\ncoeffs alt: " + ", ".join([str(x) for x in test_info["alt_lambda_coeffs"]]))
@@ -400,7 +404,10 @@ for test_name in output.keys():
         # ofile.write(f"\nwithin 3sig: {within_3sig/total}")
         # ofile.write(f"\ntotal: {total}")
         ofile.write(f"\nn_bad_t: {n_bad_t} / {args.N_TRIALS}")
-        ofile.write(f"\test_t: {test_t[:10]}")
-        
-    
+        ofile.write(f"\ntest_t: {test_t[:10]}")
+
+    trial_ts = np.array([[i, float(t)] for i, t in enumerate(test_t_raw)])
+    np.savetxt(f"{plots_dir}/{string}_trials.txt", trial_ts, fmt=["% d", "%.8e"], header="n_trial t")
+
+
         

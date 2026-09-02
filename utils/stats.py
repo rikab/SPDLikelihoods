@@ -6,7 +6,7 @@ from scipy.optimize import minimize, LinearConstraint, curve_fit, NonlinearConst
 
 
 
-
+_max_inf_attempts = 100
 
 # #####################################
 # ########## SPD LIKELIHOOD ###########
@@ -393,7 +393,6 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     if REPEAT_FITS:
         result_is_inf = True
         _n_inf_attempts = 0
-        _max_inf_attempts = 10
         while result_is_inf:
             result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
             result_is_inf = np.isinf(result_null_t.fun) or np.isnan(result_null_t.fun)
@@ -439,7 +438,6 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     if REPEAT_FITS:
         result_is_inf = True
         _n_inf_attempts = 0
-        _max_inf_attempts = 10
         while result_is_inf:
             result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
             result_is_inf = np.isinf(result_alt_t.fun) or np.isnan(result_alt_t.fun)

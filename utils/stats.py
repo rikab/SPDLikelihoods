@@ -26,6 +26,15 @@ def binned_likelihood(data_counts, lambdas, kappa=None):
 def estimate_kappa(weights):
     return np.mean(weights**2) / np.mean(weights)
 
+def per_bin_kappa(data_col, weights, bins):
+    kappas = np.full(len(bins) - 1, np.nan)
+    for i in range(len(bins) - 1):
+        mask = (data_col >= bins[i]) & (data_col < bins[i + 1])
+        w = weights[mask]
+        if len(w) > 0 and np.sum(w) > 0:
+            kappas[i] = estimate_kappa(w)
+    return kappas
+
 
 # #################################
 # ########## BACKGROUNDS ##########
@@ -224,7 +233,7 @@ def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, lam
 REPEAT_FITS = True
 
 # Perform the minimizations. 
-def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N_lambda=0, N_kappa=0, kmode="fixed", pin_kappa=True, lambda_fn=None, lambda_x0=None, lambda_bounds=None):
+def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N_lambda=0, N_kappa=0, kmode="fixed", pin_kappa=False, lambda_fn=None, lambda_x0=None, lambda_bounds=None):
 
     n_alp = N_kappa + 1
 
@@ -555,6 +564,8 @@ def fpr_threshold(template_scores, fpr):
 # Helper function to combine many independent dicts
 def consolidate_dicts(dicts):
 
+    if not isinstance(dicts[0], dict):
+        return np.array(dicts)
     keys = dicts[0].keys()
     return {k: np.array([d[k] for d in dicts]) for k in keys}
 

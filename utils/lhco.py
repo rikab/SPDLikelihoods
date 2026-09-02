@@ -48,8 +48,8 @@ def get_data_instantiations(
         B_instantiation_SR = np.random.poisson(B)
         S = mu * B / (1.0 - mu)
     else: 
-        B_instantiation_SR = B_pool_SR
-        S = mu * B_pool_SR / (1.0 - mu)
+        B_instantiation_SR = B
+        S = mu * B / (1.0 - mu)
         
      
         

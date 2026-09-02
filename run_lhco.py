@@ -9,7 +9,7 @@ from rikabplotlib.plot_utils import newplot, hist_with_errors, hist_with_outline
 use_tex = False
 import argparse
 
-from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, ReLU, fpr_threshold
+from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold
 
 from utils.bdt import bdt_scores, score_to_ratio
 from utils.lhco import pull_total_data, generate_IAD_data
@@ -29,6 +29,8 @@ parser.add_argument("--MU", type=int, default=0)
 parser.add_argument("--FIT_FUNC", type=str, default="poly_background_11")
 parser.add_argument("--NUM_BINS_TOTAL", type=int, default=225)
 parser.add_argument("--NUM_BINS_SR", type=int, default=75)
+parser.add_argument("--n_alphas", type=int, default=0)
+
 
 #parser.add_argument("--PLOTS_DIR", type=str, default="plots_335_75")
 
@@ -57,6 +59,10 @@ ff_dict = {
 plots_dir = f"plots_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}"
 if not os.path.exists(plots_dir):
     os.makedirs(plots_dir)
+
+pickles_dir = f"pickles_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}"
+if not os.path.exists(pickles_dir):
+    os.makedirs(pickles_dir)
     
 
 fit_function = ff_dict[args.FIT_FUNC]
@@ -83,7 +89,7 @@ signal = MU / (1 - MU) * background
 
 # Fit settings
 
-n_alphas = 0
+
 
 # Geometry
 
@@ -152,7 +158,7 @@ TEST_NAMES = ["Poisson",
 
 
 # Run all the tests on one dataset
-def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5, TRIAL=0, seed=1):
+def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5, TRIAL=0, seed=1):
 
     # bin info for the fits, from the module geometry
     current_bin_info = bin_info()
@@ -217,14 +223,11 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas =
     bdt_rs = score_to_ratio(bdt_out["scores"])
     template_rs = score_to_ratio(bdt_out["template_scores"])
 
-    print(bdt_rs.shape)
-
-
-
  
     # ########## Test: BDT r-Weights ##########
     null_x0 = (true_B * np.mean(bdt_rs), estimate_kappa(bdt_rs))
     bdt_r_t, bdt_r_info = calc_test_statistic(data_samples, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
+    bdt_r_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_rs, current_bin_info["bins"])
 
     # ########## Test: BDT ell-Weights ##########
     if estimated_mu > 1e-3:
@@ -236,6 +239,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas =
     if np.any(bdt_ells > 0):
         null_x0 = (true_B * np.mean(bdt_ells), estimate_kappa(bdt_ells))
         bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
+        bdt_ell_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_ells, current_bin_info["bins"])
     else:
         bdt_ell_t = bdt_r_t
         bdt_ell_info = bdt_r_info
@@ -262,8 +266,6 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas =
         tmp = f"BDT-Cut-FPR{fpr:g}".replace(".", "-")
         out[tmp] = fpr_info
 
-    out["estimated_mu"] = estimated_mu
-
     return out
 
 
@@ -279,7 +281,7 @@ def run_single_toy(MU, TRIAL, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip
 import pickle
 
 def trial_path(trial):
-    return f"{plots_dir}/trial_B{args.BACKGROUND}_MU{args.MU}_func{args.FIT_FUNC}_mode{args.MODE}_oversample{args.OVERSAMPLE}_{trial}.pkl"
+    return f"{pickles_dir}/trial_B{args.BACKGROUND}_MU{args.MU}_func{args.FIT_FUNC}_mode{args.MODE}_oversample{args.OVERSAMPLE}_nalpha{args.n_alphas}_{trial}.pkl"
 
 
 # ============================================================
@@ -290,7 +292,7 @@ def trial_path(trial):
 if args.STAGE == "run":
 
     for TRIAL in tqdm(range(args.TRIAL_START, args.TRIAL_STOP), desc="Running toys"):
-        result = run_single_toy(MU, TRIAL, N_lambdas = n_lambdas, N_kappas = n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID)
+        result = run_single_toy(MU, TRIAL, N_lambdas = n_lambdas, N_kappas = args.n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID)
         with open(trial_path(TRIAL), "wb") as f:
             pickle.dump(result, f)
 
@@ -324,6 +326,9 @@ elif args.STAGE == "consolidate":
 
     for test_name in results_dict.keys():
 
+        if not isinstance(results_dict_consolidated[test_name], dict):
+            continue
+
         test_info = results_dict[test_name][0]
 
         test_t_raw = results_dict_consolidated[test_name]["t"]
@@ -331,7 +336,7 @@ elif args.STAGE == "consolidate":
         test_t = test_t_raw[np.isfinite(test_t_raw)]
 
         safe_test_name = test_name.replace("$", "").replace("\\", "").replace("{", "").replace("}", "")
-        string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_test_{safe_test_name}"
+        string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_nalpha_{args.n_alphas}_test_{safe_test_name}"
 
         # mass histogram
         fig, ax = newplot("full", use_tex=use_tex)

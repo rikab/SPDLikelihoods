@@ -217,6 +217,8 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas =
     bdt_rs = score_to_ratio(bdt_out["scores"])
     template_rs = score_to_ratio(bdt_out["template_scores"])
 
+    print(bdt_rs.shape)
+
 
 
  
@@ -259,6 +261,8 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas =
         fpr_info["n_total"] = int(len(bdt_rs))
         tmp = f"BDT-Cut-FPR{fpr:g}".replace(".", "-")
         out[tmp] = fpr_info
+
+    out["estimated_mu"] = estimated_mu
 
     return out
 

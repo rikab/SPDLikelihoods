@@ -269,11 +269,25 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     # lambda parameter count comes from the seed, unbounded by default
     n_lam = len(lambda_x0)
 
+
+    def normalize_by_sb_mean(weights, sb_mask):
+        sb_mean = np.mean(weights[sb_mask])
+        if np.isfinite(sb_mean) and np.abs(sb_mean) > 1e-12:
+            return weights / sb_mean
+        return weights
+
+       
+
+
     # scale from the sideband moment ratio, never fit inside the SPD
     if weights is not None:
         sb_mask = (data[:, 0] < middle_bin_edges[0]) | (data[:, 0] > middle_bin_edges[-1])
         sb_sum = np.sum(weights[sb_mask])
         kappa_pin = np.sum(weights[sb_mask]**2) / sb_sum if sb_sum > 0 else 1.0
+        print(np.mean(weights))
+
+        weights = normalize_by_sb_mean(weights, sb_mask)
+        print(np.mean(weights))
     else:
         kappa_pin = 1.0
 
@@ -512,9 +526,6 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
         plt.savefig("bad_fit_debug")
         plt.close()
 
-        for key in info_dict.keys():
-            print(key, info_dict[key])
-        exit()
 
     return t, info_dict
 
@@ -526,6 +537,8 @@ def calc_np_test_statistic(data, weights, bin_info, lambdaB):
     middle_bin_edges = bin_info["middle_bin_edges"]
     sr_mask = (data[:, 0] >= middle_bin_edges[0]) & (data[:, 0] < middle_bin_edges[-1])
     sr_weights = np.asarray(weights)[sr_mask]
+
+    
 
     # score at S = 0
     score = np.sum(sr_weights) / lambdaB - 1

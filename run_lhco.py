@@ -233,7 +233,8 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
     if estimated_mu > 1e-3:
         bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
     else:
-        bdt_ells = np.zeros_like(bdt_rs)
+        bdt_ells = None #np.zeros_like(bdt_rs)
+
 
     # fall back to BDT-r when mu-hat is tiny or the ReLU clips every event (degenerate classifier)
     if np.any(bdt_ells > 0):
@@ -243,7 +244,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
     else:
         bdt_ell_t = bdt_r_t
         bdt_ell_info = bdt_r_info
-
+    
 
     out[TEST_NAMES[7]] = bdt_r_info
     out[TEST_NAMES[8]] = bdt_ell_info

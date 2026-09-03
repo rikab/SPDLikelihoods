@@ -230,7 +230,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
     bdt_r_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_rs, current_bin_info["bins"])
 
     # ########## Test: BDT ell-Weights ##########
-    if estimated_mu > 1e-3:
+    if estimated_mu > 1e-6:
         bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
     else:
         bdt_ells = None #np.zeros_like(bdt_rs)

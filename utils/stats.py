@@ -276,18 +276,14 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
             return weights / sb_mean
         return weights
 
-       
-
 
     # scale from the sideband moment ratio, never fit inside the SPD
     if weights is not None:
         sb_mask = (data[:, 0] < middle_bin_edges[0]) | (data[:, 0] > middle_bin_edges[-1])
         sb_sum = np.sum(weights[sb_mask])
         kappa_pin = np.sum(weights[sb_mask]**2) / sb_sum if sb_sum > 0 else 1.0
-        print(np.mean(weights))
 
         weights = normalize_by_sb_mean(weights, sb_mask)
-        print(np.mean(weights))
     else:
         kappa_pin = 1.0
 

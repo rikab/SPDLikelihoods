@@ -231,12 +231,6 @@ def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, lam
 
 REPEAT_FITS = True
 
-def normalize_by_sb_mean(weights, sb_mask):
-
-    sb_mean = np.mean(weights[sb_mask])
-    if np.isfinite(sb_mean) and np.abs(sb_mean) > 1e-12:
-        return weights / sb_mean
-    return weights
 
 
 
@@ -266,43 +260,19 @@ def calc_test_statistic(
     middle_bin_indices = bin_info["middle_bin_indices"]
     middle_bin_edges = bin_info["middle_bin_edges"]
 
+
     if weights is not None:
         sb_mask = (data[:, 0] < middle_bin_edges[0]) | (data[:, 0] > middle_bin_edges[-1])
         sb_sum = np.sum(weights[sb_mask])
         kappa_pin = np.sum(weights[sb_mask]**2) / sb_sum if sb_sum > 0 else 1.0
 
-        if debug:
-            #histogram the bdt r, ell weights separately in the SB, SR
-            sr_mask = ~sb_mask  
-            import matplotlib.pyplot as plt
-            plt.figure()
-            plt.hist(weights[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-r-Weights (SB)", alpha = 0.5)
-            plt.hist(weights[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-r-Weights (SR)", alpha = 0.5)
-            plt.xlabel('BDT Score')
-            plt.ylabel('Events')
-            plt.legend()
-            plt.savefig(f"test_{name}_trial_{trial}_bdt_weights_hist_prenormalization")
-            plt.close()
-            
-
-        weights = normalize_by_sb_mean(weights, sb_mask)
-        if debug:
-            #histogram the bdt r, ell weights separately in the SB, SR
-            sr_mask = ~sb_mask  
-            import matplotlib.pyplot as plt
-            plt.figure()
-            plt.hist(weights[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-r-Weights (SB)", alpha = 0.5)
-            plt.hist(weights[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-r-Weights (SR)", alpha = 0.5)
-            plt.xlabel('BDT Score')
-            plt.ylabel('Events')
-            plt.legend()
-            plt.savefig(f"test_{name}_trial_{trial}_bdt_weights_hist_postnormalization")
-            plt.close()
     else:
         kappa_pin = 1.0
 
 
+
     counts = np.histogram(data[:, 0], bins=bins, weights=weights)[0]
+
 
 
 

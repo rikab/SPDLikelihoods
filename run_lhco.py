@@ -36,6 +36,8 @@ parser.add_argument("--n_alphas", type=int, default=0)
 
 parser.add_argument("--MODE", type=str, default="iad")
 parser.add_argument("--STAGE", type=str, default="run", choices=["run", "consolidate"])
+parser.add_argument("--DEBUG", action="store_true", default=False)
+
 
 
 args = parser.parse_args()
@@ -115,13 +117,13 @@ true_B = background / n_sr_bins
 
 # BDT parameters
 
-# # Original hyperparameters
+# Original hyperparameters
 # hyperparams_dict = {
 #     "n_ensemble": 100,
 #     "n_estimators": 300,
-#     "max_depth": 3,
-#     "learning_rate": 0.1,
-#     "subsample": 0.7,
+#     "max_depth": 5,
+#     "learning_rate": 0.01,
+#     "subsample": 1,
 #     "early_stopping_rounds": 10,
 #     "min_split_loss": 0,
 #     "max_delta_step": 0,
@@ -156,16 +158,23 @@ TEST_NAMES = ["Poisson",
 ]
 
 
+def normalize_weight_by_sb_mean(weights, sb_mask):
+
+    sb_mean = np.mean(weights[sb_mask])
+    if np.isfinite(sb_mean) and np.abs(sb_mean) > 1e-12:
+        return weights / sb_mean
+    return weights
+
 
 # Run all the tests on one dataset
-def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5, TRIAL=0, seed=1):
+def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5, TRIAL=0, seed=1, debug=False):
 
     # bin info for the fits, from the module geometry
     current_bin_info = bin_info()
 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
-    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
+    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson")
 
     # # ########## Test: Cut-and-Count (Approx FPR ~ 50%) ##########
     # data_cut = data_samples[rs > rs.mean()]
@@ -212,7 +221,6 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
 
 
     # TRAIN THE BDTS
-
     # "IAD" datasets: SR data vs an oversampled S=0 template, train and val
     X_train, Y_train, w_train, X_val, Y_val, w_val, X_template = generate_IAD_data(MU, TRIAL, background, oversample, mode, std_scaler, mm_scaler)
 
@@ -221,30 +229,88 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
 
     # scores to density ratios
     bdt_rs = score_to_ratio(bdt_out["scores"])
+    bdt_template_rs = score_to_ratio(bdt_out["template_scores"])
+
+    sb_mask = (data_samples[:, 0] < middle_bin_edges[0]) | (data_samples[:, 0] > middle_bin_edges[-1])
+    sr_mask = ~sb_mask  
+    if debug:
+        import matplotlib.pyplot as plt
+        plt.figure()
+        plt.hist(bdt_rs[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-Weights (SB)", alpha = 0.5)
+        plt.hist(bdt_rs[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-Weights (SR)", alpha = 0.5)
+        plt.xlabel('BDT Score')
+        plt.ylabel('Events')
+        plt.legend()
+        plt.savefig(f"trial_{TRIAL}_bdt_r_weights_hist_prenormalization")
+        plt.close()
+    bdt_rs = normalize_weight_by_sb_mean(bdt_rs, sb_mask)
+    if debug:
+        #histogram the bdt r, ell weights separately in the SB, SR
+        plt.figure()
+        plt.hist(bdt_rs[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-Weights (SB)", alpha = 0.5)
+        plt.hist(bdt_rs[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-Weights (SR)", alpha = 0.5)
+        plt.xlabel('BDT Score')
+        plt.ylabel('Events')
+        plt.legend()
+        plt.savefig(f"trial_{TRIAL}_bdt_r_weights_hist_postnormalization")
+        plt.close()
+    
+    
     template_rs = score_to_ratio(bdt_out["template_scores"])
 
- 
+
+
+
     # ########## Test: BDT r-Weights ##########
     null_x0 = (true_B * np.mean(bdt_rs), estimate_kappa(bdt_rs))
-    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
+    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-r-Weights")
     bdt_r_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_rs, current_bin_info["bins"])
 
     # ########## Test: BDT ell-Weights ##########
     if estimated_mu > 1e-6:
         bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
+        if debug:
+                import matplotlib.pyplot as plt
+                plt.figure()
+                plt.hist(bdt_ells[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-Weights (SB)", alpha = 0.5)
+                plt.hist(bdt_ells[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-Weights (SR)", alpha = 0.5)
+                plt.xlabel('BDT Score')
+                plt.ylabel('Events')
+                plt.legend()
+                plt.savefig(f"trial_{TRIAL}_bdt_ell_weights_hist_prenormalization")
+                plt.close()
+        bdt_ells = normalize_weight_by_sb_mean(bdt_ells, sb_mask)
+        if debug:
+            #histogram the bdt r, ell weights separately in the SB, SR
+            plt.figure()
+            plt.hist(bdt_ells[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-Weights (SB)", alpha = 0.5)
+            plt.hist(bdt_ells[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-Weights (SR)", alpha = 0.5)
+            plt.xlabel('BDT Score')
+            plt.ylabel('Events')
+            plt.legend()
+            plt.savefig(f"trial_{TRIAL}_bdt_ell_weights_hist_postnormalization")
+            plt.close()
     else:
-        bdt_ells = None #np.zeros_like(bdt_rs)
+        bdt_ells = np.zeros_like(bdt_rs)
+
+    
 
 
+   
     # fall back to BDT-r when mu-hat is tiny or the ReLU clips every event (degenerate classifier)
     if np.any(bdt_ells > 0):
+        if debug:
+            print(f"BDT-ell: {np.sum(bdt_ells > 0)} / {len(bdt_ells)} events have nonzero weight")
         null_x0 = (true_B * np.mean(bdt_ells), estimate_kappa(bdt_ells))
-        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
+        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-ell-Weights")
         bdt_ell_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_ells, current_bin_info["bins"])
     else:
+        if debug:
+            print(f"BDT-ell: All events clipped to zero weight, falling back to BDT-r")
         bdt_ell_t = bdt_r_t
         bdt_ell_info = bdt_r_info
-    
+
+
 
     out[TEST_NAMES[7]] = bdt_r_info
     out[TEST_NAMES[8]] = bdt_ell_info
@@ -271,12 +337,12 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
 
 
 # Generate one toy and run all the tests on it
-def run_single_toy(MU, TRIAL, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None, mode=MODE, oversample=OVERSAMPLE):
+def run_single_toy(MU, TRIAL, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None, mode=MODE, oversample=OVERSAMPLE, debug=False):
 
     seed = TRIAL + 1
     np.random.seed(seed)
     data_samples, std_scaler, mm_scaler = pull_total_data(MU, TRIAL, background)
-    return run_tests(data_samples, None, None, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, mode, oversample, TRIAL, seed=seed)
+    return run_tests(data_samples, None, None, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, mode, oversample, TRIAL, seed=seed, debug=debug)
 
 
 import pickle
@@ -293,7 +359,7 @@ def trial_path(trial):
 if args.STAGE == "run":
 
     for TRIAL in tqdm(range(args.TRIAL_START, args.TRIAL_STOP), desc="Running toys"):
-        result = run_single_toy(MU, TRIAL, N_lambdas = n_lambdas, N_kappas = args.n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID)
+        result = run_single_toy(MU, TRIAL, N_lambdas = n_lambdas, N_kappas = args.n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID, debug=args.DEBUG)
         with open(trial_path(TRIAL), "wb") as f:
             pickle.dump(result, f)
 

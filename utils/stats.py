@@ -5,7 +5,6 @@ from scipy.special import eval_legendre
 from scipy.optimize import minimize, LinearConstraint, curve_fit, NonlinearConstraint, brentq
 
 
-
 _max_inf_attempts = 100
 
 # #####################################
@@ -232,8 +231,33 @@ def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, lam
 
 REPEAT_FITS = True
 
+def normalize_by_sb_mean(weights, sb_mask):
+
+    sb_mean = np.mean(weights[sb_mask])
+    if np.isfinite(sb_mean) and np.abs(sb_mean) > 1e-12:
+        return weights / sb_mean
+    return weights
+
+
+
 # Perform the minimizations. 
-def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N_lambda=0, N_kappa=0, kmode="fixed", pin_kappa=False, lambda_fn=None, lambda_x0=None, lambda_bounds=None):
+def calc_test_statistic(
+        data, 
+        weights, 
+        bin_info, 
+        null_x0=None, 
+        method="SLSQP", 
+        N_lambda=0, 
+        N_kappa=0, 
+        kmode="fixed", 
+        pin_kappa=False,
+          lambda_fn=None, 
+        lambda_x0=None, 
+        lambda_bounds=None, 
+        debug=False,
+        trial=0,
+        name=""
+        ):
 
     n_alp = N_kappa + 1
 
@@ -241,6 +265,42 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     bins = bin_info["bins"]
     middle_bin_indices = bin_info["middle_bin_indices"]
     middle_bin_edges = bin_info["middle_bin_edges"]
+
+    if weights is not None:
+        sb_mask = (data[:, 0] < middle_bin_edges[0]) | (data[:, 0] > middle_bin_edges[-1])
+        sb_sum = np.sum(weights[sb_mask])
+        kappa_pin = np.sum(weights[sb_mask]**2) / sb_sum if sb_sum > 0 else 1.0
+
+        if debug:
+            #histogram the bdt r, ell weights separately in the SB, SR
+            sr_mask = ~sb_mask  
+            import matplotlib.pyplot as plt
+            plt.figure()
+            plt.hist(weights[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-r-Weights (SB)", alpha = 0.5)
+            plt.hist(weights[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-r-Weights (SR)", alpha = 0.5)
+            plt.xlabel('BDT Score')
+            plt.ylabel('Events')
+            plt.legend()
+            plt.savefig(f"test_{name}_trial_{trial}_bdt_weights_hist_prenormalization")
+            plt.close()
+            
+
+        weights = normalize_by_sb_mean(weights, sb_mask)
+        if debug:
+            #histogram the bdt r, ell weights separately in the SB, SR
+            sr_mask = ~sb_mask  
+            import matplotlib.pyplot as plt
+            plt.figure()
+            plt.hist(weights[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-r-Weights (SB)", alpha = 0.5)
+            plt.hist(weights[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-r-Weights (SR)", alpha = 0.5)
+            plt.xlabel('BDT Score')
+            plt.ylabel('Events')
+            plt.legend()
+            plt.savefig(f"test_{name}_trial_{trial}_bdt_weights_hist_postnormalization")
+            plt.close()
+    else:
+        kappa_pin = 1.0
+
 
     counts = np.histogram(data[:, 0], bins=bins, weights=weights)[0]
 
@@ -270,22 +330,12 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
     n_lam = len(lambda_x0)
 
 
-    def normalize_by_sb_mean(weights, sb_mask):
-        sb_mean = np.mean(weights[sb_mask])
-        if np.isfinite(sb_mean) and np.abs(sb_mean) > 1e-12:
-            return weights / sb_mean
-        return weights
+    
+
 
 
     # scale from the sideband moment ratio, never fit inside the SPD
-    if weights is not None:
-        sb_mask = (data[:, 0] < middle_bin_edges[0]) | (data[:, 0] > middle_bin_edges[-1])
-        sb_sum = np.sum(weights[sb_mask])
-        kappa_pin = np.sum(weights[sb_mask]**2) / sb_sum if sb_sum > 0 else 1.0
-
-        weights = normalize_by_sb_mean(weights, sb_mask)
-    else:
-        kappa_pin = 1.0
+    
 
 
     pre_fit = True
@@ -509,18 +559,25 @@ def calc_test_statistic(data, weights, bin_info, null_x0=None, method="SLSQP", N
                  "alt_m2L": result_alt_t.fun,
                  "t": t}
 
-    if not np.isfinite(t) :
+    if debug:
         from rikabplotlib.plot_utils import newplot
         import matplotlib.pyplot as plt
         fig, ax = newplot("full", use_tex=False)
-        plt.hist(data[:,0], bins=bins, histtype='stepfilled', color='gray', label="Toy data", alpha=0.5)
+        plt.hist(data[:,0], bins=bins, histtype='stepfilled', color='gray', label="data", alpha=0.5)
+        if weights is not None:
+            plt.hist(data[:,0], weights=weights, bins=bins, histtype='step', color='black', label="weighted data", alpha=0.5)
         plt.plot(bin_centers, lambda_fn(null_lambda_coeffs, bin_centers), color='blue', label="null")
-        plt.plot(bin_centers, lambda_fn(alt_lambda_coeffs, bin_centers) + result_alt_t.x[n_lam], color='red', label="alt")
+        plt.plot(bin_centers, lambda_fn(alt_lambda_coeffs, bin_centers), color='red', label="alt")
         plt.xlabel('Mass [GeV]')
         plt.ylabel('Events')
         plt.legend()
-        plt.savefig("bad_fit_debug")
+        plt.savefig("bad_fit_debug_" + name + f"_trial{trial}.png")
         plt.close()
+
+        print(f"Results for {name}, trial {trial}:")
+        for key in info_dict:
+            
+            print(f"{key}: {info_dict[key]}")
 
 
     return t, info_dict

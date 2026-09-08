@@ -209,4 +209,5 @@ def plot_bdt_losses(histories, save_path="/home/rmastand/poisson_likelihoods/bdt
     fig.tight_layout()
     if save_path is not None:
         fig.savefig(save_path, dpi=150)
+    plt.close(fig)
     return fig

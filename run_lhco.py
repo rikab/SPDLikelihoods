@@ -226,7 +226,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
     # TRAIN THE BDTS
     # "IAD" datasets: SR data vs an oversampled S=0 template, train and val
     _, bkg_samples = generate_IAD_data(MU, TRIAL, background, oversample, mode, std_scaler, mm_scaler)
-    num_folds = 5
+    num_folds = 3
 
 
 

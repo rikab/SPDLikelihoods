@@ -37,7 +37,7 @@ def bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, X_test, hyperpara
             sampling_method=hyperparams_dict["sampling_method"],
             tree_method="hist",
             objective="binary:logistic",
-            random_state=seed * 10000 + i_tree,
+            random_state=seed * 1000 + i_tree,
             n_jobs=1,
             eval_metric="logloss")
 

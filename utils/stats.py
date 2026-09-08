@@ -253,6 +253,10 @@ def calc_test_statistic(
         name=""
         ):
 
+
+
+
+
     n_alp = N_kappa + 1
 
     bin_centers = bin_info["bin_centers"]
@@ -537,6 +541,12 @@ def calc_test_statistic(
         if weights is not None:
             plt.hist(data[:,0], weights=weights, bins=bins, histtype='step', color='black', label="weighted data", alpha=0.5)
         plt.plot(bin_centers, lambda_fn(null_lambda_coeffs, bin_centers), color='blue', label="null")
+
+        # add alt_lambda_S / num_SR_bins to the alt background in the SR bins
+        # alt_lambdaS_per_bin = (result_alt_t.x[n_lam + n_alp] )
+        # tmp = lambda_fn(alt_lambda_coeffs, bin_centers)
+        # tmp[middle_bin_indices] += alt_lambdaS_per_bin
+        # plt.title("alt_lambdaS = {:.2f}".format(result_alt_t.x[n_lam + n_alp] * len(middle_bin_indices)))
         plt.plot(bin_centers, lambda_fn(alt_lambda_coeffs, bin_centers), color='red', label="alt")
         plt.xlabel('Mass [GeV]')
         plt.ylabel('Events')

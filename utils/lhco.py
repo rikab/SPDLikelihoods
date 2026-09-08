@@ -157,19 +157,19 @@ def generate_IAD_data(MU, TRIAL, BACKGROUND, oversample, mode, std_scaler, mm_sc
 
     #print(f"Data has shape {SR_data.shape}, bkg samples have shape {bkg_samples.shape} (oversampling factor {oversample})")
 
-    SR_data_train, SR_data_val = train_test_split(SR_data, test_size = 0.8)
-    bkg_samples_train, bkg_samples_val = train_test_split(bkg_samples, test_size = 0.8)
+    #SR_data_train, SR_data_val = train_test_split(SR_data, test_size = 0.8)
+    #bkg_samples_train, bkg_samples_val = train_test_split(bkg_samples, test_size = 0.8)
     
     # stacked features, labels, and oversample-corrected weights
-    X_train = np.vstack([bkg_samples_train[:, 1:], SR_data_train[:, 1:]])
-    Y_train = np.concatenate([np.zeros(len(bkg_samples_train)), np.ones(len(SR_data_train))])
-    w_train = np.concatenate([np.full(len(bkg_samples_train), 1.0 / oversample), np.ones(len(SR_data_train))])
+    # X_train = np.vstack([bkg_samples_train[:, 1:], SR_data_train[:, 1:]])
+    # Y_train = np.concatenate([np.zeros(len(bkg_samples_train)), np.ones(len(SR_data_train))])
+    # w_train = np.concatenate([np.full(len(bkg_samples_train), 1.0 / oversample), np.ones(len(SR_data_train))])
 
-    X_val = np.vstack([bkg_samples_val[:, 1:], SR_data_val[:, 1:]])
-    Y_val = np.concatenate([np.zeros(len(bkg_samples_val)), np.ones(len(SR_data_val))])
-    w_val = np.concatenate([np.full(len(bkg_samples_val), 1.0 / oversample), np.ones(len(SR_data_val))])
+    # X_val = np.vstack([bkg_samples_val[:, 1:], SR_data_val[:, 1:]])
+    # Y_val = np.concatenate([np.zeros(len(bkg_samples_val)), np.ones(len(SR_data_val))])
+    # w_val = np.concatenate([np.full(len(bkg_samples_val), 1.0 / oversample), np.ones(len(SR_data_val))])
 
     # held-out S=0 template features, scored downstream to calibrate the FPR cut thresholds
-    X_template = bkg_samples_val[:, 1:]
+    #X_template = bkg_samples_val[:, 1:]
 
-    return X_train[:,], Y_train, w_train, X_val[:,], Y_val, w_val, X_template[:,]
+    return SR_data, bkg_samples

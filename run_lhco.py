@@ -119,15 +119,18 @@ true_B = background / n_sr_bins
 
 # Original hyperparameters
 # hyperparams_dict = {
-#     "n_ensemble": 100,
-#     "n_estimators": 300,
-#     "max_depth": 5,
-#     "learning_rate": 0.01,
-#     "subsample": 1,
-#     "early_stopping_rounds": 10,
-#     "min_split_loss": 0,
+#     "n_ensemble": 50,
+#     "n_estimators": 150,
+#     "max_depth": 1,
+#     "learning_rate": 0.1,
+#     "subsample": 0.8,
+#     "early_stopping_rounds": 20,
+#     "min_split_loss": 5,
 #     "max_delta_step": 0,
 #     "sampling_method": "uniform",
+#     "tree_method": "hist",
+#     #"sampling_method": "gradient_based"
+#     #"lambda": 5.0
 # }
 
 hyperparams_dict = {

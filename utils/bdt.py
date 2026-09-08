@@ -1,5 +1,6 @@
 import numpy as np
 import xgboost as xgb
+import matplotlib.pyplot as plt
 
 
 
@@ -36,7 +37,7 @@ def bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, X_test, hyperpara
             sampling_method=hyperparams_dict["sampling_method"],
             tree_method="hist",
             objective="binary:logistic",
-            random_state=seed * 1000 + i_tree,
+            random_state=seed * 10000 + i_tree,
             n_jobs=1,
             eval_metric="logloss")
 
@@ -53,11 +54,34 @@ def bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, X_test, hyperpara
         if X_grid is not None:
             grid_sum += bst_i.predict_proba(X_grid, iteration_range=best_range)[:, 1]
 
-        # train/val loss curves
+        # train/val loss curves — always collect for plotting, return_history gates the output dict
+        h = bst_i.evals_result()
+        histories.append(h)
         if i_tree == 0:
-            member0_loss = bst_i.evals_result()
-        if return_history:
-            histories.append(bst_i.evals_result())
+            member0_loss = h
+
+    # plot all the loss curves
+    all_histories = histories
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+    for i, h in enumerate(all_histories):
+        train_loss = h["validation_0"]["logloss"]
+        val_loss   = h["validation_1"]["logloss"]
+        alpha = 0.5 if len(all_histories) > 1 else 1.0
+        label = f"tree {i}" if len(all_histories) > 1 else None
+        axes[0].plot(train_loss, alpha=alpha, label=label)
+        axes[1].plot(val_loss,   alpha=alpha, label=label)
+    axes[0].set_title("Train logloss")
+    axes[1].set_title("Val logloss")
+    for ax in axes:
+        ax.set_xlabel("Boosting round")
+        ax.set_ylabel("Logloss")
+        if len(all_histories) > 1:
+            ax.legend(fontsize=6, ncol=2)
+    fig.tight_layout()
+    fig.savefig("/home/rmastand/poisson_likelihoods/bdt_losses.png", dpi=150)
+    plt.close(fig)
+
+
 
     # ensemble-mean scores on every scored set
     out = {"scores": score_sum / n_ensemble, "member0_loss": member0_loss}

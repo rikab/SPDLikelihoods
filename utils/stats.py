@@ -310,8 +310,6 @@ def calc_test_statistic(
 
 
     # scale from the sideband moment ratio, never fit inside the SPD
-    
-
 
     pre_fit = True
 
@@ -452,10 +450,11 @@ def calc_test_statistic(
 
    
 
-    # seed lambdaS at the observed SR excess
-    null_sr_background = np.sum(lambda_fn(result_null_t.x[:n_lam], bin_centers)[middle_bin_indices])
+    # seed lambdaS at the SR excess over the sideband prefit
+    sideband_sr_background = np.sum(lambda_fn(lambda_x0, bin_centers)[middle_bin_indices])
     observed_sr = np.sum(counts[middle_bin_indices])
-    lambdaS_seed = max((observed_sr - null_sr_background) / len(middle_bin_indices), 0.0)
+    lambdaS_seed = max((observed_sr - sideband_sr_background) / len(middle_bin_indices), 0.0)
+
 
     # Alt fit, seeded from null result. Drop the k seed when k is fixed
     if not alt_has_k:

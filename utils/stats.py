@@ -197,6 +197,19 @@ def alt_fit_likelihood(params, weighted_data_counts, weights=None, lambda_fn=pol
     lambdas[middle_bin_indices] += lambdaS
     kappas[middle_bin_indices] /= (1 + k)
 
+    # collapse the SR into one bin, kappa is the rate-weighted mean
+    if bin_info.get('one_sr_bin', False):
+        sr_lambdas = lambdas[middle_bin_indices]
+        sr_kappas = kappas[middle_bin_indices]
+        sr_lambda = np.sum(sr_lambdas)
+        sr_kappa = np.sum(sr_lambdas * sr_kappas) / sr_lambda if sr_lambda > 0 else np.mean(sr_kappas)
+        sr_count = np.sum(weighted_data_counts[middle_bin_indices])
+        sideband_mask = np.ones(len(lambdas), dtype=bool)
+        sideband_mask[middle_bin_indices] = False
+        lambdas = np.append(lambdas[sideband_mask], sr_lambda)
+        kappas = np.append(kappas[sideband_mask], sr_kappa)
+        weighted_data_counts = np.append(weighted_data_counts[sideband_mask], sr_count)
+
     L = binned_likelihood(weighted_data_counts, lambdas, kappas)
     return -2 * L
 
@@ -251,7 +264,8 @@ def calc_test_statistic(
         debug=False,
         trial=0,
         name="",
-        mu=None
+        mu=None,
+        one_sr_bin=True
         ):
 
 
@@ -259,6 +273,10 @@ def calc_test_statistic(
 
 
     n_alp = N_kappa + 1
+
+    # merged-SR flag goes to the likelihoods through a copy of bin_info
+    bin_info = dict(bin_info)
+    bin_info['one_sr_bin'] = one_sr_bin
 
     bin_centers = bin_info["bin_centers"]
     bins = bin_info["bins"]

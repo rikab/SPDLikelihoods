@@ -61,7 +61,7 @@ def get_data_instantiations(
     stats_dict["actual_mu"] = S_instantiation_SR / (S_instantiation_SR + B_instantiation_SR)
 
     B_instantiation_SB = int((B_instantiation_SR / B_pool_SR) * B_pool_SB)
-    S_instantiation_SB = int((S_instantiation_SR / S_pool_SR) * S_pool_SB)
+    S_instantiation_SB = 0# int((S_instantiation_SR / S_pool_SR) * S_pool_SB)
     stats_dict["B_instantiation_SB"] = B_instantiation_SB
     stats_dict["S_instantiation_SB"] = S_instantiation_SB
 

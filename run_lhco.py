@@ -455,6 +455,7 @@ elif args.STAGE == "consolidate":
         # plt.hist(results_dict_consolidated["BDT-$\ell$-Weights"]["t"], bins = 30, histtype = 'stepfilled', color = 'red', label = "BDT-$\ell$-Weights", alpha = 0.5)
         x = np.linspace(0, np.max(test_t), 300)
         plt.plot(x, chi2(1).pdf(x)*0.5, label="target")
+        plt.axvline(signal**2 / background, color='red', linestyle='--', label=r"$S^2/B$" + f" = {signal**2 / background:.2f}")
         plt.yscale("log")
         plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
         plt.savefig(f"{plots_dir}/{string}_results.png")

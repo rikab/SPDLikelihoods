@@ -247,10 +247,11 @@ def calc_test_statistic(
         pin_kappa=False,
           lambda_fn=None, 
         lambda_x0=None, 
-        lambda_bounds=None, 
+        lambda_bounds=None,
         debug=False,
         trial=0,
-        name=""
+        name="",
+        mu=None
         ):
 
 
@@ -551,7 +552,8 @@ def calc_test_statistic(
         plt.xlabel('Mass [GeV]')
         plt.ylabel('Events')
         plt.legend()
-        plt.savefig("bad_fit_debug_" + name + f"_trial{trial}.png")
+        mu_tag = f"_MU{mu}" if mu is not None else ""
+        plt.savefig("bad_fit_debug_" + name + mu_tag + f"_trial{trial}.png")
         plt.close()
 
         print(f"Results for {name}, trial {trial}:")

@@ -25,7 +25,7 @@ parser.add_argument("--TRIAL_START", type=int, default=0)
 parser.add_argument("--TRIAL_STOP", type=int, default=1000)
 
 parser.add_argument("--BACKGROUND", type=int, default=121352)#121352)
-parser.add_argument("--MU", type=int, default=0)
+parser.add_argument("--MU", type=str, default="0")
 parser.add_argument("--FIT_FUNC", type=str, default="poly_background_11")
 parser.add_argument("--NUM_BINS_TOTAL", type=int, default=225)
 parser.add_argument("--NUM_BINS_SR", type=int, default=75)
@@ -87,7 +87,7 @@ OVERSAMPLE = args.OVERSAMPLE
 MODE = args.MODE
 MU = args.MU
 background = args.BACKGROUND
-signal = MU / (1 - MU) * background
+signal = float(MU) / (1 - float(MU)) * background
 
 # Fit settings
 
@@ -177,7 +177,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
-    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson")
+    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson", mu=MU)
 
     # # ########## Test: Cut-and-Count (Approx FPR ~ 50%) ##########
     # data_cut = data_samples[rs > rs.mean()]
@@ -249,7 +249,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
         plt.xlabel('BDT Score')
         plt.ylabel('Events')
         plt.legend()
-        plt.savefig(f"trial_{TRIAL}_bdt_r_weights_hist_prenormalization")
+        plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_r_weights_hist_prenormalization.png")
         plt.close()
     bdt_rs = normalize_weight_by_sb_mean(bdt_rs, sb_mask)
     if debug:
@@ -260,7 +260,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
         plt.xlabel('BDT Score')
         plt.ylabel('Events')
         plt.legend()
-        plt.savefig(f"trial_{TRIAL}_bdt_r_weights_hist_postnormalization")
+        plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_r_weights_hist_postnormalization.png")
         plt.close()
     
     
@@ -271,7 +271,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
 
     # ########## Test: BDT r-Weights ##########
     null_x0 = (true_B * np.mean(bdt_rs), estimate_kappa(bdt_rs))
-    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-r-Weights")
+    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-r-Weights", mu=MU)
     bdt_r_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_rs, current_bin_info["bins"])
 
     # ########## Test: BDT ell-Weights ##########
@@ -286,7 +286,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
                 plt.xlabel('BDT Score')
                 plt.ylabel('Events')
                 plt.legend()
-                plt.savefig(f"trial_{TRIAL}_bdt_ell_weights_hist_prenormalization")
+                plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_ell_weights_hist_prenormalization.png")
                 plt.close()
         bdt_ells = normalize_weight_by_sb_mean(bdt_ells, sb_mask)
         if debug:
@@ -297,7 +297,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
             plt.xlabel('BDT Score')
             plt.ylabel('Events')
             plt.legend()
-            plt.savefig(f"trial_{TRIAL}_bdt_ell_weights_hist_postnormalization")
+            plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_ell_weights_hist_postnormalization.png")
             plt.close()
     else:
         bdt_ells = np.zeros_like(bdt_rs)
@@ -313,7 +313,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
         
         null_x0 = (true_B * np.mean(bdt_ells), estimate_kappa(bdt_ells))
 
-        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-ell-Weights")
+        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-ell-Weights", mu=MU)
         bdt_ell_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_ells, current_bin_info["bins"])
     else:
         if debug:
@@ -341,7 +341,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
         fpr_info["fpr_realized"] = float(np.mean(template_rs > threshold))
         fpr_info["n_selected"] = int(keep.sum())
         fpr_info["n_total"] = int(len(bdt_rs))
-        tmp = f"BDT-Cut-FPR{fpr:g}".replace(".", "-")
+        tmp = f"BDT-Cut-FPR{fpr:g}"
         out[tmp] = fpr_info
 
     return out
@@ -414,7 +414,7 @@ elif args.STAGE == "consolidate":
         test_t = test_t_raw[np.isfinite(test_t_raw)]
 
         safe_test_name = test_name.replace("$", "").replace("\\", "").replace("{", "").replace("}", "")
-        string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_nalpha_{args.n_alphas}_test_{safe_test_name}"
+        string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_MU_{args.MU}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_nalpha_{args.n_alphas}_test_{safe_test_name}"
 
         # mass histogram
         fig, ax = newplot("full", use_tex=use_tex)
@@ -424,7 +424,7 @@ elif args.STAGE == "consolidate":
         plt.xlabel('Mass [GeV]')
         plt.ylabel('Events')
         plt.legend()
-        plt.savefig(f"{plots_dir}/{string}_mass")
+        plt.savefig(f"{plots_dir}/{string}_mass.png")
         plt.close()
 
         # # pull plot
@@ -457,7 +457,7 @@ elif args.STAGE == "consolidate":
         plt.plot(x, chi2(1).pdf(x)*0.5, label="target")
         plt.yscale("log")
         plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
-        plt.savefig(f"{plots_dir}/{string}_results")
+        plt.savefig(f"{plots_dir}/{string}_results.png")
         plt.close()
 
         # plot the cdf
@@ -469,7 +469,7 @@ elif args.STAGE == "consolidate":
         plt.plot(x, 0.5+chi2(1).cdf(x)*0.5, label="target")
         #plt.yscale("log")
         plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
-        plt.savefig(f"{plots_dir}/{string}_cdf")
+        plt.savefig(f"{plots_dir}/{string}_cdf.png")
         plt.close()
 
         with open(f"{plots_dir}/{string}.txt", "w") as ofile:
@@ -493,6 +493,25 @@ elif args.STAGE == "consolidate":
 
         trial_ts = np.array([[i, float(t)] for i, t in enumerate(test_t_raw)])
         np.savetxt(f"{plots_dir}/{string}_trials.txt", trial_ts, fmt=["% d", "%.8e"], header="n_trial t")
+
+    # Save scan-format merged pickle (compatible with scan_plots.ipynb / summary_plots.ipynb)
+    scan_data_dir = os.path.join("data", args.MODE, f"B{args.BACKGROUND}")
+    os.makedirs(scan_data_dir, exist_ok=True)
+    stem = f"{args.MODE}_mu{args.MU}_kfixed_lam{n_lambdas}_kappa{args.n_alphas}"
+    merged_path = os.path.join(scan_data_dir, f"results_{stem}.pkl")
+    payload = {
+        "config": {
+            "ntoys": N_TRIALS,
+            "n_sr_bins": n_sr_bins,
+            "n_bins": n_bins,
+            "oversample": OVERSAMPLE,
+        },
+        "results": results_dict_consolidated,
+        "test_names": list(results_dict_consolidated.keys()),
+    }
+    with open(merged_path, "wb") as f:
+        pickle.dump(payload, f)
+    print(f"Saved scan-format merged pickle to {merged_path}")
 
 
         

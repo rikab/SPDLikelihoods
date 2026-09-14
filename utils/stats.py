@@ -7,6 +7,43 @@ from scipy.optimize import minimize, LinearConstraint, curve_fit, NonlinearConst
 
 _max_inf_attempts = 100
 
+def clip_weights(weights, gamma_ratio=1.1):
+
+    w3 = np.mean(weights**3)
+    w2 = np.mean(weights**2)
+    w1 = np.mean(weights)
+
+    print("unclipped ratio: ", w3 * w1 / w2**2)
+
+    # get the ratios
+    weights = np.asarray(weights, dtype=float)
+    sorted_weights = np.sort(weights)
+    n = len(sorted_weights)
+    ranks = np.arange(1, n + 1)
+    m1 = (np.cumsum(sorted_weights) + (n - ranks) * sorted_weights) / n
+    m2 = (np.cumsum(sorted_weights**2) + (n - ranks) * sorted_weights**2) / n
+    m3 = (np.cumsum(sorted_weights**3) + (n - ranks) * sorted_weights**3) / n
+    ratios = m3 * m1 / m2**2
+
+
+    # largest sorted weight whose cutoff still meets the target
+    cutoff = sorted_weights[np.nonzero(ratios <= gamma_ratio)[0][-1]]
+    print("cutoff: ", cutoff)
+
+    # clip and restore the mean
+    clipped = np.minimum(weights, cutoff)
+
+    clipped = clipped * weights.mean() / clipped.mean()
+
+    # print the skewness ratio again
+    w3 = np.mean(clipped**3)
+    w2 = np.mean(clipped**2)
+    w1 = np.mean(clipped)
+
+    print("clipped ratio: ", w3 * w1 / w2**2)
+
+    return clipped
+
 # #####################################
 # ########## SPD LIKELIHOOD ###########
 # #####################################
@@ -271,7 +308,6 @@ def calc_test_statistic(
 
 
 
-
     n_alp = N_kappa + 1
 
     # merged-SR flag goes to the likelihoods through a copy of bin_info
@@ -466,7 +502,8 @@ def calc_test_statistic(
     else:  
         result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
 
-   
+
+
 
     # seed lambdaS at the SR excess over the sideband prefit
     sideband_sr_background = np.sum(lambda_fn(lambda_x0, bin_centers)[middle_bin_indices])
@@ -474,43 +511,65 @@ def calc_test_statistic(
     lambdaS_seed = max((observed_sr - sideband_sr_background) / len(middle_bin_indices), 0.0)
 
 
-    # Alt fit, seeded from null result. Drop the k seed when k is fixed
+    # Alt fit seeds. Drop the k seed when k is fixed.
     if not alt_has_k:
         params0_alt = list(result_null_t.x) + [lambdaS_seed]
+        params0_alt_prefit = list(lambda_x0) + list(kappa_x0) + [lambdaS_seed]
         alt_fun = alt_fit_likelihood_fixedk
     elif profile_null_k:
         # insert lambdaS before the null's profiled k
         params0_alt = list(result_null_t.x[:n_lam + n_alp]) + [lambdaS_seed, result_null_t.x[-1]]
+        params0_alt_prefit = list(lambda_x0) + list(kappa_x0) + [lambdaS_seed, -.01]
         alt_fun = alt_fit_likelihood
     else:
         params0_alt = list(result_null_t.x) + [lambdaS_seed, -.01]
+        params0_alt_prefit = list(lambda_x0) + list(kappa_x0) + [lambdaS_seed, -.01]
         alt_fun = alt_fit_likelihood
 
 
     if REPEAT_FITS:
-        result_is_inf = True
-        _n_inf_attempts = 0
-        while result_is_inf:
-            result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
-            result_is_inf = np.isinf(result_alt_t.fun) or np.isnan(result_alt_t.fun)
-            if result_is_inf:
-                _n_inf_attempts += 1
-                # Diagnose why the seed produces inf: check for zero/negative lambda values
-                _lambda_at_seed = lambda_fn(params0_alt[:n_lam], bin_centers)
-                _zero_bins = np.where(_lambda_at_seed <= 0)[0]
-                _data_in_zero_bins = counts[_zero_bins] if len(_zero_bins) > 0 else []
-                print(f"[DEBUG inf alt] attempt {_n_inf_attempts}: fun={result_alt_t.fun}, x={result_alt_t.x}")
-                print(f"  seed lambda zeros at bins: {_zero_bins}, data counts there: {_data_in_zero_bins}")
-                print(f"  counts: {counts}")
-                print(f"  params0_alt: {params0_alt}")
-                if _n_inf_attempts >= _max_inf_attempts:
-                    print(f"[DEBUG] Alt fit stuck at inf after {_max_inf_attempts} attempts — keeping inf result and continuing.")
-                    break
-                # Perturb the seed slightly and retry
-                params0_alt = [v * (1 + 0.1 * np.random.randn()) for v in params0_alt]
-    
-    else:  
+        def _run_alt_with_retry(seed):
+            _seed = list(seed)
+            _n_attempts = 0
+            while True:
+                r = minimize(fun=alt_fun, x0=_seed, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
+                if not (np.isinf(r.fun) or np.isnan(r.fun)):
+                    return r
+                _n_attempts += 1
+                if debug:
+                    _lambda_at_seed = lambda_fn(_seed[:n_lam], bin_centers)
+                    _zero_bins = np.where(_lambda_at_seed <= 0)[0]
+                    _data_in_zero_bins = counts[_zero_bins] if len(_zero_bins) > 0 else []
+                    print(f"[DEBUG inf alt] attempt {_n_attempts}: fun={r.fun}, x={r.x}")
+                    print(f"  seed lambda zeros at bins: {_zero_bins}, data counts there: {_data_in_zero_bins}")
+                    print(f"  counts: {counts}")
+                    print(f"  seed: {_seed}")
+                if _n_attempts >= _max_inf_attempts:
+                    if debug:
+                        print(f"[DEBUG] Alt fit stuck at inf after {_max_inf_attempts} attempts — keeping inf result and continuing.")
+                    return r
+                _seed = [v * (1 + 0.5 * np.random.randn()) for v in _seed]
+
+        _rng_seeds = [
+            [v * (1 + 0.5 * np.random.randn()) for v in params0_alt]
+            for _ in range(5)
+        ]
+        _all_alt_seeds = [params0_alt, params0_alt_prefit] + _rng_seeds
+        _all_alt_results = [_run_alt_with_retry(seed) for seed in _all_alt_seeds]
+        _seed_labels = ["null", "prefit"] + [f"random {i}" for i in range(1, 6)]
+        _valid_indices = [i for i, r in enumerate(_all_alt_results) if not (np.isinf(r.fun) or np.isnan(r.fun)) and r.fun > 0]
+        _search = _valid_indices if _valid_indices else range(len(_all_alt_results))
+        _best_idx = min(_search, key=lambda i: _all_alt_results[i].fun)
+        result_alt_t = _all_alt_results[_best_idx]
+        alt_seed_used = "null" if _best_idx == 0 else "prefit" if _best_idx == 1 else "random"
+        if debug:
+            for _i, (_r, _lbl) in enumerate(zip(_all_alt_results, _seed_labels)):
+                print(f"[alt fit] seed {_i}: {_lbl}, -2L = {_r.fun:.4f}")
+            print(f"[alt fit] best seed: {_seed_labels[_best_idx]} (idx {_best_idx}), -2L = {result_alt_t.fun:.4f}")
+
+    else:
         result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
+        alt_seed_used = "null"
 
 
 
@@ -549,6 +608,7 @@ def calc_test_statistic(
                  "alt_k": alt_k,
 
                  "alt_m2L": result_alt_t.fun,
+                 "alt_seed_used": alt_seed_used,
                  "t": t}
 
     if debug:
@@ -660,11 +720,11 @@ def curve_fit_m_inv(
     N_SB_RIGHT_BINS = round((SB_RIGHT - SR_RIGHT) / bin_width)
     N_SB_LEFT_BINS = round((SR_LEFT - SB_LEFT) / bin_width)
     N_BINS_TOTAL = N_SB_LEFT_BINS + N_SB_RIGHT_BINS
-    bin_SB_left = np.linspace(SB_LEFT, SR_LEFT, N_SB_LEFT_BINS+1)
+    bins_SB_left = np.linspace(SB_LEFT, SR_LEFT, N_SB_LEFT_BINS+1)
     bins_SB_right = np.linspace(SR_RIGHT, SB_RIGHT, N_SB_RIGHT_BINS+1)
-    bins = np.concatenate([bin_SB_left, bins_SB_right])
-    bin_centers = 0.5*np.concatenate([bin_SB_left[1:] + bin_SB_left[:-1], bins_SB_right[1:] + bins_SB_right[:-1]])
-    counts = np.concatenate([np.histogram(data, bins=bin_SB_left)[0],np.histogram(data, bins=bins_SB_right)[0]])
+    bins = np.concatenate([bins_SB_left, bins_SB_right])
+    bin_centers = 0.5*np.concatenate([bins_SB_left[1:] + bins_SB_left[:-1], bins_SB_right[1:] + bins_SB_right[:-1]])
+    counts = np.concatenate([np.histogram(data, bins=bins_SB_left)[0],np.histogram(data, bins=bins_SB_right)[0]])
     
     middle_bin_indices = []
     middle_bin_centers = []

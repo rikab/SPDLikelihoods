@@ -9,12 +9,12 @@ from rikabplotlib.plot_utils import newplot, hist_with_errors, hist_with_outline
 use_tex = False
 import argparse
 
-from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold
+from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold, curve_fit_m_inv
 
 from utils.bdt import bdt_scores, score_to_ratio
 from utils.lhco import pull_total_data, generate_IAD_data
 
-from utils.stats import legendre_basis, poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6
+from utils.stats import legendre_basis, poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, clip_weights
 
 np.seterr(divide='ignore', over='ignore', invalid='ignore')
 
@@ -134,7 +134,7 @@ true_B = background / n_sr_bins
 # }
 
 hyperparams_dict = {
-    "n_ensemble": 30,
+    "n_ensemble": 100,
     "n_estimators": 100,
     "max_depth": 1,
     "learning_rate": 0.1,
@@ -172,8 +172,40 @@ def normalize_weight_by_sb_mean(weights, sb_mask):
 # Run all the tests on one dataset
 def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5, TRIAL=0, seed=1, debug=False):
 
-    # bin info for the fits, from the module geometry
+
     current_bin_info = bin_info()
+    # import matplotlib.pyplot as plt
+    # plt.figure()
+    # popt =  curve_fit_m_inv(data_samples[:,0],
+    #                        None, 
+    #                        current_bin_info["middle_bin_edges"][0], 
+    #                        current_bin_info["middle_bin_edges"][-1], 
+    #                        current_bin_info["bins"][0], 
+    #                        current_bin_info["bins"][-1], 
+    #                        current_bin_info["bins"][1] - current_bin_info["bins"][0], 
+    #                        N_lambda=9)
+
+
+    # SB_LEFT = current_bin_info["bins"][0]
+    # SB_RIGHT = current_bin_info["bins"][-1]
+    # SR_LEFT = current_bin_info["middle_bin_edges"][0]
+    # SR_RIGHT = current_bin_info["middle_bin_edges"][-1]
+    # bin_width = current_bin_info["bins"][1] - current_bin_info["bins"][0]
+    # N_SB_RIGHT_BINS = round((SB_RIGHT - SR_RIGHT) / bin_width)
+    # N_SB_LEFT_BINS = round((SR_LEFT - SB_LEFT) / bin_width)
+    # N_BINS_TOTAL = N_SB_LEFT_BINS + N_SB_RIGHT_BINS
+    # bins_SB_left = np.linspace(SB_LEFT, SR_LEFT, N_SB_LEFT_BINS+1)
+    # bins_SB_right = np.linspace(SR_RIGHT, SB_RIGHT, N_SB_RIGHT_BINS+1)
+    # bins = np.concatenate([bins_SB_left, bins_SB_right])
+    # bin_centers = 0.5*np.concatenate([bins_SB_left[1:] + bins_SB_left[:-1], bins_SB_right[1:] + bins_SB_right[:-1]])
+    # counts = np.concatenate([np.histogram(data_samples[:,0], bins=bins_SB_left)[0],np.histogram(data_samples[:,0], bins=bins_SB_right)[0]])
+    # plt.step(bin_centers, counts, where='mid', color='black', label="Toy data")
+    # plt.plot(current_bin_info["bin_centers"], poly_background(popt, current_bin_info["bin_centers"]), color='blue')
+    # plt.savefig(f"tmp.png")
+    # exit()
+
+    # bin info for the fits, from the module geometry
+    
 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
@@ -248,10 +280,12 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
         plt.hist(bdt_rs[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-Weights (SR)", alpha = 0.5)
         plt.xlabel('BDT Score')
         plt.ylabel('Events')
+        plt.yscale("log")
         plt.legend()
         plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_r_weights_hist_prenormalization.png")
         plt.close()
     bdt_rs = normalize_weight_by_sb_mean(bdt_rs, sb_mask)
+    bdt_rs = clip_weights(bdt_rs)
     if debug:
         #histogram the bdt r, ell weights separately in the SB, SR
         plt.figure()
@@ -259,9 +293,12 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
         plt.hist(bdt_rs[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-Weights (SR)", alpha = 0.5)
         plt.xlabel('BDT Score')
         plt.ylabel('Events')
+        plt.yscale("log")
         plt.legend()
         plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_r_weights_hist_postnormalization.png")
         plt.close()
+
+
     
     
     template_rs = score_to_ratio(bdt_out["template_scores"])
@@ -277,6 +314,11 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
     # ########## Test: BDT ell-Weights ##########
     if estimated_mu > 1e-6:
         bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
+
+
+
+
+
         #bdt_ells = np.clip(bdt_ells, 0, 2)
         if debug:
                 import matplotlib.pyplot as plt
@@ -286,9 +328,11 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
                 plt.xlabel('BDT Score')
                 plt.ylabel('Events')
                 plt.legend()
+                plt.yscale("log")
                 plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_ell_weights_hist_prenormalization.png")
                 plt.close()
         bdt_ells = normalize_weight_by_sb_mean(bdt_ells, sb_mask)
+        bdt_ells = clip_weights(bdt_ells)
         if debug:
             #histogram the bdt r, ell weights separately in the SB, SR
             plt.figure()
@@ -297,6 +341,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
             plt.xlabel('BDT Score')
             plt.ylabel('Events')
             plt.legend()
+            plt.yscale("log")
             plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_ell_weights_hist_postnormalization.png")
             plt.close()
     else:
@@ -320,6 +365,8 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
             print(f"BDT-ell: All events clipped to zero weight, falling back to BDT-r")
         bdt_ell_t = bdt_r_t
         bdt_ell_info = bdt_r_info
+        # bdt_ell_t = poisson_t
+        # bdt_ell_info = poisson_info
 
 
 
@@ -387,11 +434,26 @@ if args.STAGE == "run":
 elif args.STAGE == "consolidate":
 
     results_dict = {}
+    n_ell_fallback = 0
     for TRIAL in tqdm(range(args.TRIAL_START, args.TRIAL_STOP), desc="Loading trials"):
         with open(trial_path(TRIAL), "rb") as f:
             result = pickle.load(f)
+        # Fix: trials where bdt_ell fell back to bdt_r (same object in pickle) should use Poisson instead
+        # bdt_ell_key = TEST_NAMES[8]
+        # bdt_r_key = TEST_NAMES[7]
+        # if bdt_ell_key in result and bdt_r_key in result and "Poisson" in result:
+        #     if result[bdt_ell_key] is result[bdt_r_key]:
+        #         poisson_copy = dict(result["Poisson"])
+        #         # kappa_per_bin is expected by consolidate_dicts; fill with NaN for fallback trials
+        #         ref_kpb = result[bdt_r_key].get("kappa_per_bin")
+        #         if ref_kpb is not None:
+        #             poisson_copy["kappa_per_bin"] = np.full_like(ref_kpb, np.nan)
+        #         result[bdt_ell_key] = poisson_copy
+        #         n_ell_fallback += 1
         for key in result:
             results_dict.setdefault(key, []).append(result[key])
+    if n_ell_fallback > 0:
+        print(f"Fixed {n_ell_fallback} trials where BDT-ell fell back to BDT-r → replaced with Poisson")
     print(f"Loaded {args.TRIAL_STOP - args.TRIAL_START} trials from {plots_dir}/")
 
     results_dict_consolidated = {key: consolidate_dicts(results_dict[key]) for key in results_dict}
@@ -410,8 +472,21 @@ elif args.STAGE == "consolidate":
         test_info = results_dict[test_name][0]
 
         test_t_raw = results_dict_consolidated[test_name]["t"]
+
+        # print the largest 4 test_t_raw values for debugging
+        print(f"Debug: Largest 4 test_t_raw values for {test_name}: {np.sort(test_t_raw)[-4:]}")
+        # also print out the trials where the largest 4 test_t_raw values came from
+        largest_indices = np.argsort(test_t_raw)[-4:]
+        print(largest_indices)
         n_bad_t = int(np.sum(~np.isfinite(test_t_raw)))
         test_t = test_t_raw[np.isfinite(test_t_raw)]
+
+        if "alt_seed_used" in results_dict_consolidated[test_name]:
+            _seeds = results_dict_consolidated[test_name]["alt_seed_used"]
+            _n_total = len(_seeds)
+            for _lbl in ["null", "prefit", "random"]:
+                _n = int(np.sum(_seeds == _lbl))
+                print(f"  alt seed [{_lbl}]: {_n}/{_n_total} ({100*_n/_n_total:.1f}%)")
 
         safe_test_name = test_name.replace("$", "").replace("\\", "").replace("{", "").replace("}", "")
         string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_MU_{args.MU}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_nalpha_{args.n_alphas}_test_{safe_test_name}"

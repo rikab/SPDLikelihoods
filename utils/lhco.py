@@ -18,7 +18,8 @@ def get_data_instantiations(
     SB_HIGH=4100,
     oversample_values=[1],
     seed=42,
-    fixed_bkg=False # if True, use the entire set of bkg events
+    fixed_bkg=False, # if True, use the entire set of bkg events
+    replace=False
 ):
 
     """
@@ -46,10 +47,11 @@ def get_data_instantiations(
 
     if not fixed_bkg:
         B_instantiation_SR = np.random.poisson(B)
-        S = mu * B / (1.0 - mu)
     else: 
         B_instantiation_SR = B
-        S = mu * B / (1.0 - mu)
+
+    S = mu * B / (1.0 - mu)
+
         
      
         
@@ -61,26 +63,26 @@ def get_data_instantiations(
     stats_dict["actual_mu"] = S_instantiation_SR / (S_instantiation_SR + B_instantiation_SR)
 
     B_instantiation_SB = int((B_instantiation_SR / B_pool_SR) * B_pool_SB)
-    S_instantiation_SB = 0# int((S_instantiation_SR / S_pool_SR) * S_pool_SB)
+    S_instantiation_SB = int((S_instantiation_SR / S_pool_SR) * S_pool_SB)
     stats_dict["B_instantiation_SB"] = B_instantiation_SB
     stats_dict["S_instantiation_SB"] = S_instantiation_SB
 
     
-    bkg_samples_SR_indices = np.random.choice(bkg_pool[SR_mask_bkg].shape[0], size=B_instantiation_SR, replace=False)
+    bkg_samples_SR_indices = np.random.choice(bkg_pool[SR_mask_bkg].shape[0], size=B_instantiation_SR, replace=replace)
     bkg_samples_SR = bkg_pool.loc[SR_mask_bkg].iloc[bkg_samples_SR_indices]
-    bkg_samples_SB_indices = np.random.choice(bkg_pool[SB_mask_bkg].shape[0], size=B_instantiation_SB, replace=False)
+    bkg_samples_SB_indices = np.random.choice(bkg_pool[SB_mask_bkg].shape[0], size=B_instantiation_SB, replace=replace)
     bkg_samples_SB = bkg_pool.loc[SB_mask_bkg].iloc[bkg_samples_SB_indices]
 
     oversampled_IAD_dict = {}
 
     for o in oversample_values:
-        extra_bkg_samples_SR_indices = np.random.choice(extra_bkg_pool[SR_mask_extra_bkg].shape[0], size=o*B_instantiation_SR, replace=False)
+        extra_bkg_samples_SR_indices = np.random.choice(extra_bkg_pool[SR_mask_extra_bkg].shape[0], size=o*B_instantiation_SR, replace=replace)
         extra_bkg_samples_SR = extra_bkg_pool.loc[SR_mask_extra_bkg].iloc[extra_bkg_samples_SR_indices]
         oversampled_IAD_dict[o] = extra_bkg_samples_SR
     
-    sig_samples_SR_indices = np.random.choice(sig_pool[SR_mask_sig].shape[0], size=S_instantiation_SR, replace=False)
+    sig_samples_SR_indices = np.random.choice(sig_pool[SR_mask_sig].shape[0], size=S_instantiation_SR, replace=replace)
     sig_samples_SR = sig_pool.loc[SR_mask_sig].iloc[sig_samples_SR_indices]
-    sig_samples_SB_indices = np.random.choice(sig_pool[SB_mask_sig].shape[0], size=S_instantiation_SB, replace=False)
+    sig_samples_SB_indices = np.random.choice(sig_pool[SB_mask_sig].shape[0], size=S_instantiation_SB, replace=replace)
     sig_samples_SB = sig_pool.loc[SB_mask_sig].iloc[sig_samples_SB_indices]
 
     return bkg_samples_SR, bkg_samples_SB, sig_samples_SR, sig_samples_SB, oversampled_IAD_dict, stats_dict

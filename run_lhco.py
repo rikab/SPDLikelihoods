@@ -258,12 +258,12 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
     # TRAIN THE BDTS
     # "IAD" datasets: SR data vs an oversampled S=0 template, train and val
     _, bkg_samples = generate_IAD_data(MU, TRIAL, background, oversample, mode, std_scaler, mm_scaler)
-    num_folds = 3
+ 
 
 
 
     # raw BDT scores on the toy data and the held-out S=0 template, plus the weight grid when logging
-    bdt_out = bdt_scores(data_samples, bkg_samples, middle_bin_edges, num_folds, hyperparams_dict, X_template=bkg_samples[:, 1:], seed=seed)
+    bdt_out = bdt_scores(data_samples, bkg_samples, middle_bin_edges, hyperparams_dict, X_template=bkg_samples[:, 1:], seed=seed)
 
     # scores to density ratios
     bdt_rs = score_to_ratio(bdt_out["scores"])

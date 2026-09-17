@@ -305,6 +305,8 @@ def calc_test_statistic(
         one_sr_bin=True
         ):
 
+    np.random.seed(trial + 1)
+
 
 
 

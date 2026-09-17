@@ -13,7 +13,7 @@ def score_to_ratio(scores):
 
 
 # ensemble of BDT classifiers: fit on train/val, return raw ensemble-mean scores on the test set plus optional template/grid sets and histories
-def bdt_scores(data_samples, bkg_samples, middle_bin_indices, num_folds, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1):
+def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1):
 
     # Define SR and SB from data_samples using mass column (col 0) and middle_bin_indices as SR bin edges
     sr_mask      = (data_samples[:, 0] >= middle_bin_indices[0]) & (data_samples[:, 0] <= middle_bin_indices[-1])
@@ -185,6 +185,133 @@ def bdt_scores(data_samples, bkg_samples, middle_bin_indices, num_folds, hyperpa
 
     return out
 
+
+def bdt_scores(data_samples, bkg_samples, middle_bin_indices, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1, train_frac=0.45, val_frac=0.1, test_frac=0.45):
+
+    # Define SR and SB from data_samples using mass column (col 0) and middle_bin_indices as SR bin edges
+    sr_mask     = (data_samples[:, 0] >= middle_bin_indices[0]) & (data_samples[:, 0] <= middle_bin_indices[-1])
+    SR_features = data_samples[sr_mask,  1:]
+    SB_features = data_samples[~sr_mask, 1:]
+    SR_orig_idx = np.where(sr_mask)[0]
+    SB_orig_idx = np.where(~sr_mask)[0]
+    bkg_features = bkg_samples[:, 1:]
+
+    alt_test_data_splits = {}
+    if X_template is not None:
+        alt_test_data_splits["template"] = X_template
+    if X_grid is not None:
+        alt_test_data_splits["grid"] = X_grid
+
+    # shuffle before splitting
+    SR_features, SR_orig_idx = shuffle(SR_features, SR_orig_idx, random_state=seed)
+    bkg_features             = shuffle(bkg_features,              random_state=seed)
+
+    # split SR and bkg into train / val / test
+    n_SR  = len(SR_features)
+    n_bkg = len(bkg_features)
+
+    assert abs(train_frac + val_frac + test_frac - 1.0) < 1e-9, "train_frac + val_frac + test_frac must sum to 1"
+
+    sr_train_end = int(n_SR  * train_frac)
+    sr_val_end   = n_SR  - int(n_SR  * test_frac)
+    bk_train_end = int(n_bkg * train_frac)
+    bk_val_end   = n_bkg - int(n_bkg * test_frac)
+
+    SR_train      = SR_features[:sr_train_end]
+    SR_val        = SR_features[sr_train_end:sr_val_end]
+    SR_test       = SR_features[sr_val_end:]
+    SR_test_idx   = SR_orig_idx[sr_val_end:]
+
+    bkg_train = bkg_features[:bk_train_end]
+    bkg_val   = bkg_features[bk_train_end:bk_val_end]
+
+
+    # SB is entirely in the test set (never trained on)
+    X_test      = np.concatenate([SR_test, SB_features])
+    test_orig_idx = np.concatenate([SR_test_idx, SB_orig_idx])
+    n_SR_test   = len(SR_test)
+    n_SB_test   = len(SB_features)
+
+    X_train = np.concatenate([SR_train, bkg_train])
+    Y_train = np.concatenate([np.ones(len(SR_train)), np.zeros(len(bkg_train))]).reshape(-1, 1)
+    X_val   = np.concatenate([SR_val,   bkg_val])
+    Y_val   = np.concatenate([np.ones(len(SR_val)),   np.zeros(len(bkg_val))  ]).reshape(-1, 1)
+
+    """
+    SORT THE WEIGHTS OUT
+    """
+
+    class_weight = {0: 1, 1: sum(Y_train == 0)[0] / sum(Y_train == 1)[0]}
+    w_train = (class_weight[0] * (1.0 - Y_train) + class_weight[1] * Y_train).ravel()
+    w_val   = (class_weight[0] * (1.0 - Y_val)   + class_weight[1] * Y_val  ).ravel()
+
+    print(f"X train shape: {X_train.shape}, Y train shape: {Y_train.shape}, w train shape: {w_train.shape}.")
+    print(f"X val shape: {X_val.shape}, Y val shape: {Y_val.shape}, w val shape: {w_val.shape}.")
+    print(f"X test shape: {X_test.shape} (SR: {n_SR_test}, SB: {n_SB_test}).")
+
+    """
+    INITIALIZE SCORE OBJECTS
+    """
+
+    scores_test = np.zeros(len(X_test))
+    alt_scores  = {alt_id: np.zeros(len(alt_test_data_splits[alt_id])) for alt_id in alt_test_data_splits}
+    histories   = {0: {"train": [], "val": []}}
+
+    """
+    TRAIN ENSEMBLE OF TREES
+    """
+
+    for i_tree in range(hyperparams_dict["n_ensemble"]):
+
+        if i_tree % 10 == 0:
+            print("   Network number:", i_tree)
+
+        bst_i = xgb.XGBClassifier(
+                   n_estimators=hyperparams_dict["n_estimators"],
+                   max_depth=hyperparams_dict["max_depth"],
+                   learning_rate=hyperparams_dict["learning_rate"],
+                   min_split_loss=hyperparams_dict["min_split_loss"],
+                   max_delta_step=hyperparams_dict["max_delta_step"],
+                   subsample=hyperparams_dict["subsample"],
+                   early_stopping_rounds=hyperparams_dict["early_stopping_rounds"],
+                   sampling_method=hyperparams_dict["sampling_method"],
+                   tree_method="hist",
+                   objective="binary:logistic",
+                   random_state=seed * 1000 + i_tree,
+                   n_jobs=1,
+                   eval_metric="logloss")
+
+        bst_i.fit(X_train, Y_train, sample_weight=w_train,
+                          eval_set=[(X_train, Y_train), (X_val, Y_val)],
+                          sample_weight_eval_set=[w_train, w_val],
+                          verbose=False)
+
+        results_f = bst_i.evals_result()
+        histories[0]["train"].append(results_f["validation_0"]["logloss"])
+        histories[0]["val"].append(results_f["validation_1"]["logloss"])
+
+        scores_test += bst_i.predict_proba(X_test, iteration_range=(0, bst_i.best_iteration))[:, 1]
+        for alt_id in alt_test_data_splits:
+            alt_scores[alt_id] += bst_i.predict_proba(alt_test_data_splits[alt_id], iteration_range=(0, bst_i.best_iteration))[:, 1]
+
+    scores_test /= hyperparams_dict["n_ensemble"]
+    for alt_id in alt_scores:
+        alt_scores[alt_id] /= hyperparams_dict["n_ensemble"]
+
+    all_scores = np.zeros(len(data_samples))
+    all_scores[test_orig_idx] = scores_test
+
+    out = {"scores": all_scores}
+    if X_template is not None:
+        out["template_scores"] = alt_scores["template"]
+    if X_grid is not None:
+        out["grid_scores"] = alt_scores["grid"]
+    if return_history:
+        out["histories"] = histories
+
+    plot_bdt_losses(histories)
+
+    return out
 
 def plot_bdt_losses(histories, save_path="/home/rmastand/poisson_likelihoods/bdt_losses.png"):
     num_folds = len(histories)

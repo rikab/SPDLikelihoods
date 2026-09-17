@@ -1,5 +1,6 @@
 # Generic imports
 import os
+from sklearn.utils import shuffle
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -170,7 +171,28 @@ def normalize_weight_by_sb_mean(weights, sb_mask):
 
 
 # Run all the tests on one dataset
-def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode = "fixed", skip_bdt = True, fpr_grid = None, true_S = None, mode = "iad", oversample = 5, TRIAL=0, seed=1, debug=False):
+def run_tests(
+        data_samples,
+        ells, 
+        rs, 
+        std_scaler, 
+        mm_scaler, 
+        true_B, 
+        N_lambdas, 
+        N_kappas, 
+        kmode = "fixed", 
+        skip_bdt = True, 
+        fpr_grid = None, 
+        true_S = None, 
+        mode = "iad", 
+        oversample = 5, 
+        TRIAL=0, 
+        seed=1, 
+        debug=False,
+        train_frac=0.45, 
+        val_frac=0.1, 
+        test_frac=0.45
+        ):
 
 
     current_bin_info = bin_info()
@@ -210,6 +232,7 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
     poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson", mu=MU)
+
 
     # # ########## Test: Cut-and-Count (Approx FPR ~ 50%) ##########
     # data_cut = data_samples[rs > rs.mean()]
@@ -260,18 +283,64 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
     _, bkg_samples = generate_IAD_data(MU, TRIAL, background, oversample, mode, std_scaler, mm_scaler)
  
 
+    # now we need to split into train-test-val
 
+  
+    # Define SR and SB from data_samples using mass column (col 0) and middle_bin_indices as SR bin edges
+    sr_mask     = (data_samples[:, 0] >= middle_bin_edges[0]) & (data_samples[:, 0] <= middle_bin_edges[-1])
+    SR_set = data_samples[sr_mask, :]
+    SB_set = data_samples[~sr_mask, :]
+
+    # shuffle before splitting
+    SR_set = shuffle(SR_set, random_state=seed)
+    SB_set = shuffle(SB_set, random_state=seed)
+    bkg_samples   = shuffle(bkg_samples,    random_state=seed)
+
+    # split SR and bkg into train / val / test
+    n_SR  = len(SR_set)
+    n_SB = len(SB_set)
+    n_bkg = len(bkg_samples)
+
+    assert abs(train_frac + val_frac + test_frac - 1.0) < 1e-9, "train_frac + val_frac + test_frac must sum to 1"
+
+    sr_train_end = int(n_SR  * train_frac)
+    sr_val_end   = n_SR  - int(n_SR  * test_frac)
+    sb_train_end = int(n_SB  * train_frac)
+    sb_val_end   = n_SB  - int(n_SB  * test_frac)
+    bk_train_end = int(n_bkg * train_frac)
+    bk_val_end   = n_bkg - int(n_bkg * test_frac)
+
+    SR_train      = SR_set[:sr_train_end]
+    SR_val        = SR_set[sr_train_end:sr_val_end]
+    SR_test       = SR_set[sr_val_end:]
+
+
+    SB_test       = SB_set[sb_val_end:]
+
+
+    bkg_train = bkg_samples[:bk_train_end]
+    bkg_val   = bkg_samples[bk_train_end:bk_val_end]
+
+
+
+    # define training sets for the BDT, all with mass features first
+    X_test      = np.concatenate([SR_test, SB_test])
+    X_train = np.concatenate([SR_train, bkg_train])
+    Y_train = np.concatenate([np.ones(len(SR_train)), np.zeros(len(bkg_train))]).reshape(-1, 1)
+    X_val   = np.concatenate([SR_val,   bkg_val])
+    Y_val   = np.concatenate([np.ones(len(SR_val)),   np.zeros(len(bkg_val))  ]).reshape(-1, 1)
 
     # raw BDT scores on the toy data and the held-out S=0 template, plus the weight grid when logging
-    bdt_out = bdt_scores(data_samples, bkg_samples, middle_bin_edges, hyperparams_dict, X_template=bkg_samples[:, 1:], seed=seed)
+    bdt_out = bdt_scores(X_train[:, 1:], Y_train, X_val[:, 1:], Y_val, X_test[:, 1:], hyperparams_dict, X_template=bkg_samples[:, 1:], seed=seed)
 
     # scores to density ratios
     bdt_rs = score_to_ratio(bdt_out["scores"])
     bdt_template_rs = score_to_ratio(bdt_out["template_scores"])
 
+    data_samples_test = X_test
 
 
-    sb_mask = (data_samples[:, 0] < middle_bin_edges[0]) | (data_samples[:, 0] > middle_bin_edges[-1])
+    sb_mask = (data_samples_test[:, 0] < middle_bin_edges[0]) | (data_samples_test[:, 0] > middle_bin_edges[-1])
     sr_mask = ~sb_mask  
     if debug:
         import matplotlib.pyplot as plt
@@ -307,9 +376,9 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
 
 
     # ########## Test: BDT r-Weights ##########
-    null_x0 = (true_B * np.mean(bdt_rs), estimate_kappa(bdt_rs))
-    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-r-Weights", mu=MU)
-    bdt_r_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_rs, current_bin_info["bins"])
+    null_x0 = (true_B * test_frac * np.mean(bdt_rs), estimate_kappa(bdt_rs))
+    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples_test, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-r-Weights", mu=MU)
+    bdt_r_info["kappa_per_bin"] = per_bin_kappa(data_samples_test[:, 0], bdt_rs, current_bin_info["bins"])
 
     # ########## Test: BDT ell-Weights ##########
     if estimated_mu > 1e-6:
@@ -356,10 +425,10 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
         if debug:
             print(f"BDT-ell: {np.sum(bdt_ells > 0)} / {len(bdt_ells)} events have nonzero weight")
         
-        null_x0 = (true_B * np.mean(bdt_ells), estimate_kappa(bdt_ells))
+        null_x0 = (true_B * test_frac * np.mean(bdt_ells), estimate_kappa(bdt_ells))
 
-        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-ell-Weights", mu=MU)
-        bdt_ell_info["kappa_per_bin"] = per_bin_kappa(data_samples[:, 0], bdt_ells, current_bin_info["bins"])
+        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples_test, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-ell-Weights", mu=MU)
+        bdt_ell_info["kappa_per_bin"] = per_bin_kappa(data_samples_test[:, 0], bdt_ells, current_bin_info["bins"])
     else:
         if debug:
             print(f"BDT-ell: All events clipped to zero weight, falling back to BDT-r")
@@ -380,8 +449,8 @@ def run_tests(data_samples, ells, rs, std_scaler, mm_scaler, true_B, N_lambdas, 
         threshold = fpr_threshold(template_rs, fpr)
         
         keep = bdt_rs > threshold
-        null_x0 = (true_B * np.mean(keep), 0)
-        fpr_t, fpr_info = calc_test_statistic(data_samples[keep], None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
+        null_x0 = (true_B * test_frac * np.mean(keep), 0)
+        fpr_t, fpr_info = calc_test_statistic(data_samples_test[keep], None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
 
         
         fpr_info["fpr_nominal"] = fpr

@@ -1,7 +1,6 @@
 import numpy as np
 import xgboost as xgb
 import matplotlib.pyplot as plt
-from sklearn.utils import shuffle
 
 
 
@@ -186,15 +185,9 @@ def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, h
     return out
 
 
-def bdt_scores(data_samples, bkg_samples, middle_bin_indices, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1, train_frac=0.45, val_frac=0.1, test_frac=0.45):
 
-    # Define SR and SB from data_samples using mass column (col 0) and middle_bin_indices as SR bin edges
-    sr_mask     = (data_samples[:, 0] >= middle_bin_indices[0]) & (data_samples[:, 0] <= middle_bin_indices[-1])
-    SR_features = data_samples[sr_mask,  1:]
-    SB_features = data_samples[~sr_mask, 1:]
-    SR_orig_idx = np.where(sr_mask)[0]
-    SB_orig_idx = np.where(~sr_mask)[0]
-    bkg_features = bkg_samples[:, 1:]
+def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1):
+
 
     alt_test_data_splits = {}
     if X_template is not None:
@@ -202,40 +195,6 @@ def bdt_scores(data_samples, bkg_samples, middle_bin_indices, hyperparams_dict, 
     if X_grid is not None:
         alt_test_data_splits["grid"] = X_grid
 
-    # shuffle before splitting
-    SR_features, SR_orig_idx = shuffle(SR_features, SR_orig_idx, random_state=seed)
-    bkg_features             = shuffle(bkg_features,              random_state=seed)
-
-    # split SR and bkg into train / val / test
-    n_SR  = len(SR_features)
-    n_bkg = len(bkg_features)
-
-    assert abs(train_frac + val_frac + test_frac - 1.0) < 1e-9, "train_frac + val_frac + test_frac must sum to 1"
-
-    sr_train_end = int(n_SR  * train_frac)
-    sr_val_end   = n_SR  - int(n_SR  * test_frac)
-    bk_train_end = int(n_bkg * train_frac)
-    bk_val_end   = n_bkg - int(n_bkg * test_frac)
-
-    SR_train      = SR_features[:sr_train_end]
-    SR_val        = SR_features[sr_train_end:sr_val_end]
-    SR_test       = SR_features[sr_val_end:]
-    SR_test_idx   = SR_orig_idx[sr_val_end:]
-
-    bkg_train = bkg_features[:bk_train_end]
-    bkg_val   = bkg_features[bk_train_end:bk_val_end]
-
-
-    # SB is entirely in the test set (never trained on)
-    X_test      = np.concatenate([SR_test, SB_features])
-    test_orig_idx = np.concatenate([SR_test_idx, SB_orig_idx])
-    n_SR_test   = len(SR_test)
-    n_SB_test   = len(SB_features)
-
-    X_train = np.concatenate([SR_train, bkg_train])
-    Y_train = np.concatenate([np.ones(len(SR_train)), np.zeros(len(bkg_train))]).reshape(-1, 1)
-    X_val   = np.concatenate([SR_val,   bkg_val])
-    Y_val   = np.concatenate([np.ones(len(SR_val)),   np.zeros(len(bkg_val))  ]).reshape(-1, 1)
 
     """
     SORT THE WEIGHTS OUT
@@ -247,7 +206,7 @@ def bdt_scores(data_samples, bkg_samples, middle_bin_indices, hyperparams_dict, 
 
     print(f"X train shape: {X_train.shape}, Y train shape: {Y_train.shape}, w train shape: {w_train.shape}.")
     print(f"X val shape: {X_val.shape}, Y val shape: {Y_val.shape}, w val shape: {w_val.shape}.")
-    print(f"X test shape: {X_test.shape} (SR: {n_SR_test}, SB: {n_SB_test}).")
+    print(f"X test shape: {X_test.shape}.")
 
     """
     INITIALIZE SCORE OBJECTS
@@ -298,10 +257,9 @@ def bdt_scores(data_samples, bkg_samples, middle_bin_indices, hyperparams_dict, 
     for alt_id in alt_scores:
         alt_scores[alt_id] /= hyperparams_dict["n_ensemble"]
 
-    all_scores = np.zeros(len(data_samples))
-    all_scores[test_orig_idx] = scores_test
 
-    out = {"scores": all_scores}
+
+    out = {"scores": scores_test}
     if X_template is not None:
         out["template_scores"] = alt_scores["template"]
     if X_grid is not None:

@@ -307,9 +307,6 @@ def calc_test_statistic(
 
     np.random.seed(trial + 1)
 
-
-
-
     n_alp = N_kappa + 1
 
     # merged-SR flag goes to the likelihoods through a copy of bin_info
@@ -640,6 +637,208 @@ def calc_test_statistic(
             
             print(f"{key}: {info_dict[key]}")
 
+
+    return t, info_dict
+
+
+# KDE variant: background estimated by gaussian_kde on all data; no parametric fit.
+def calc_test_statistic_kde(
+        data,
+        weights,
+        bin_info,
+        bw_method=None,
+        N_kappa=0,
+        kmode="fixed",
+        pin_kappa=False,
+        debug=False,
+        trial=0,
+        name="",
+        mu=None,
+        one_sr_bin=True
+        ):
+
+    from scipy.stats import gaussian_kde
+
+    # Change 1: no np.random.seed — randomization/retry logic is gone entirely.
+
+    n_alp = N_kappa + 1
+
+    bin_info = dict(bin_info)
+    bin_info['one_sr_bin'] = one_sr_bin
+
+    bin_centers = bin_info["bin_centers"]
+    bins = bin_info["bins"]
+    middle_bin_indices = bin_info["middle_bin_indices"]
+    middle_bin_edges = bin_info["middle_bin_edges"]
+
+    if weights is not None:
+        sb_mask = (data[:, 0] < middle_bin_edges[0]) | (data[:, 0] > middle_bin_edges[-1])
+        sb_sum = np.sum(weights[sb_mask])
+        kappa_pin = np.sum(weights[sb_mask]**2) / sb_sum if sb_sum > 0 else 1.0
+    else:
+        kappa_pin = 1.0
+
+    counts = np.histogram(data[:, 0], bins=bins, weights=weights)[0]
+
+    # Change 2: replace pre_fit + null minimize over lambda params with a single KDE fit.
+    # KDE is fit to ALL data (not just SB) so it captures the full shape without extrapolation.
+    # kde_lambdas[i] = expected event count in bin i under the background-only hypothesis.
+    total_weight = np.sum(weights) if weights is not None else float(len(data))
+    kde = gaussian_kde(data[:, 0], bw_method=bw_method, weights=weights)
+    bin_widths = np.diff(bins)
+    kde_lambdas = kde(bin_centers) * bin_widths * total_weight
+
+    # plot the null fit
+    plt.figure()
+    plt.plot(bin_centers, kde_lambdas, color='blue', label='null')
+    plt.hist(data[:, 0], bins=bins, weights=weights, histtype='stepfilled', color='gray', label='data', alpha=0.5)
+    plt.xlabel('Mass')
+    plt.legend()
+    plt.savefig("kde_null_fit_" + name + f"_trial{trial}.png")
+    plt.close()
+
+    # k handling: identical to original
+    alt_has_k = (kmode != "fixed")
+    profile_null_k = (kmode == "profile")
+
+  
+
+    # Change 3: parameter vectors no longer include lambda coefficients.
+    # Kappa params start at index 0 (was n_lam in the original).
+    kappa_x0 = [kappa_pin] + [0.0] * N_kappa
+    if pin_kappa:
+        kappa_bounds = [(kappa_pin, kappa_pin)] + [(0.0, 0.0)] * N_kappa
+    else:
+        kappa_bounds = [(0.0, None)] + [(None, None)] * N_kappa
+
+    x0_null = kappa_x0[:]
+    null_bounds = kappa_bounds[:]
+    if profile_null_k:
+        x0_null = x0_null + [-0.01]
+        null_bounds = null_bounds + [(None, 0)]
+
+    opts = {"ftol": 1e-12, "maxiter": 20000}
+
+    # Kappa positivity constraint (lambda positivity is guaranteed by KDE; no lambda constraint needed)
+    if N_kappa > 0:
+        A_kappa = legendre_basis(n_alp, bin_centers)
+        n_extra_null = 1 if profile_null_k else 0
+        C_null = np.hstack([A_kappa, np.zeros((len(bin_centers), n_extra_null))])
+        n_extra_alt = 2 if alt_has_k else 1
+        C_alt = np.hstack([A_kappa, np.zeros((len(bin_centers), n_extra_alt))])
+        null_constraints = [LinearConstraint(C_null, lb=0, ub=np.inf)]
+        alt_constraints = [LinearConstraint(C_alt, lb=0, ub=np.inf)]
+    else:
+        null_constraints = []
+        alt_constraints = []
+
+    # Change 4: likelihood closures capture kde_lambdas as fixed background.
+    # A single helper evaluates the full binned likelihood given kappa_coeffs, lambdaS, k.
+    def _eval_lik(kappa_coeffs, lambdaS, k):
+        lambdas = kde_lambdas.copy()
+        if weights is None:
+            kappas = np.ones_like(lambdas)
+        else:
+            kappas = (legendre_basis(n_alp, bin_centers) @ kappa_coeffs).copy()
+        lambdas[middle_bin_indices] -= lambdaS
+        kappas[middle_bin_indices] /= (1 + k)
+        if bin_info.get('one_sr_bin', False):
+            sr_lams = lambdas[middle_bin_indices]
+            sr_kaps = kappas[middle_bin_indices]
+            sr_lam = np.sum(sr_lams)
+            sr_kap = np.sum(sr_lams * sr_kaps) / sr_lam if sr_lam > 0 else np.mean(sr_kaps)
+            sr_cnt = np.sum(counts[middle_bin_indices])
+            sb_m = np.ones(len(lambdas), dtype=bool)
+            sb_m[middle_bin_indices] = False
+            lambdas = np.append(lambdas[sb_m], sr_lam)
+            kappas = np.append(kappas[sb_m], sr_kap)
+            eff_counts = np.append(counts[sb_m], sr_cnt)
+        else:
+            eff_counts = counts
+        return -2 * binned_likelihood(eff_counts, lambdas, kappas)
+
+    def _null_fn(params):
+        k = params[n_alp] if profile_null_k else 0.0
+        return _eval_lik(params[:n_alp], 0.0, k)
+
+    def _alt_fixedk_fn(params):
+        return _eval_lik(params[:n_alp], params[n_alp], 0.0)
+
+    def _alt_fn(params):
+        return _eval_lik(params[:n_alp], params[n_alp], params[n_alp + 1])
+
+    # Change 5: null minimize is now low-dimensional (kappa only) — no REPEAT_FITS needed.
+    result_null_t = minimize(fun=_null_fn, x0=x0_null, method="SLSQP", options=opts,
+                             bounds=null_bounds, constraints=null_constraints)
+
+    sr_kde_background = np.sum(kde_lambdas[middle_bin_indices])
+    observed_sr = np.sum(counts[middle_bin_indices])
+    # Mirrored from original: since we subtract lambdaS, optimal lambdaS = kde - observed
+    lambdaS_seed = max((sr_kde_background - observed_sr) / len(middle_bin_indices), 0.0)
+
+    # Change 6: alt seeds only need kappa + lambdaS + k; no lambda-seed or multi-seed retry.
+    alt_bounds = kappa_bounds[:] + [(0, None)]
+    if not alt_has_k:
+        params0_alt = list(result_null_t.x[:n_alp]) + [lambdaS_seed]
+        alt_fun = _alt_fixedk_fn
+    elif profile_null_k:
+        params0_alt = list(result_null_t.x[:n_alp]) + [lambdaS_seed, result_null_t.x[-1]]
+        alt_fun = _alt_fn
+        alt_bounds = alt_bounds + [(None, 0)]
+    else:
+        params0_alt = list(result_null_t.x[:n_alp]) + [lambdaS_seed, -0.01]
+        alt_fun = _alt_fn
+        alt_bounds = alt_bounds + [(None, 0)]
+
+    result_alt_t = minimize(fun=alt_fun, x0=params0_alt, method="SLSQP", options=opts,
+                            bounds=alt_bounds, constraints=alt_constraints)
+
+    # Format results
+    null_m2L = result_null_t.fun
+    alt_m2L = result_alt_t.fun
+    null_k = result_null_t.x[-1] if profile_null_k else 0.0
+    alt_k = result_alt_t.x[n_alp + 1] if alt_has_k else 0.0
+
+    t = max(null_m2L - alt_m2L, 0.0)
+
+    # Change 7: info_dict replaces lambda_coeffs with kde_lambdas (same for null and alt).
+    # alt_seed_used removed — there is no multi-seed retry.
+    info_dict = {
+        "null_lambdaB": sr_kde_background,
+        "null_kde_lambdas": kde_lambdas,
+        "null_kappaB": result_null_t.x[0],
+        "null_kappa_coeffs": result_null_t.x[:n_alp],
+        "null_k": null_k,
+        "null_m2L": null_m2L,
+        "alt_lambdaB": sr_kde_background,
+        "alt_kde_lambdas": kde_lambdas,
+        "alt_kappaB": result_alt_t.x[0],
+        "alt_kappa_coeffs": result_alt_t.x[:n_alp],
+        "alt_lambdaS": result_alt_t.x[n_alp] * len(middle_bin_indices),
+        "alt_k": alt_k,
+        "alt_m2L": alt_m2L,
+        "t": t,
+    }
+
+    if debug:
+        from rikabplotlib.plot_utils import newplot
+        import matplotlib.pyplot as plt
+        fig, ax = newplot("full", use_tex=False)
+        plt.hist(data[:,0], bins=bins, histtype='stepfilled', color='gray', label="data", alpha=0.5)
+        if weights is not None:
+            plt.hist(data[:,0], weights=weights, bins=bins, histtype='step', color='black', label="weighted data", alpha=0.5)
+        # Change 8: debug plot shows KDE background instead of lambda_fn curve
+        plt.plot(bin_centers, kde_lambdas, color='blue', label="KDE background")
+        plt.xlabel('Mass [GeV]')
+        plt.ylabel('Events')
+        plt.legend()
+        mu_tag = f"_MU{mu}" if mu is not None else ""
+        plt.savefig("bad_fit_debug_" + name + mu_tag + f"_trial{trial}.png")
+        plt.close()
+
+        print(f"Results for {name}, trial {trial}:")
+        for key in info_dict:
+            print(f"{key}: {info_dict[key]}")
 
     return t, info_dict
 

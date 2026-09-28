@@ -5,11 +5,11 @@ import numpy as np
 # toy models
 MODES = ["gaussian", "bump", "rayleigh",]
 
-# separation C per mode for this run
-MODE_C = {"gaussian": 2.0, "binary": 10.0, "rayleigh": 1.2, "bump": 3.0}
+# separation C values per mode
+MODE_CS = {"gaussian": [2.0, 1.0], "bump": [3.0, 2.0], "rayleigh": [1.2, 1.4]}
 
 # added to every seed, change per run
-SEED_OFFSET = 730000002
+SEED_OFFSET = 730000003
 
 # SR background totals
 BACKGROUNDS = [10.0, 100.0, 1000.0, 10000.0]
@@ -31,7 +31,7 @@ RRM_NOISE = 0.001 # deprecated
 FPR_GRID = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 0.5] 
 
 # output directories
-DATA_ROOT = "data"
+DATA_ROOT = os.environ.get("SCAN_DATA_ROOT", "data")
 
 # toys per job
 SHARD_TOYS = 500
@@ -61,9 +61,9 @@ def shard_ntoys(mu, shard):
 
 
 # deterministic and collision-free across the whole grid
-def seed_for(mode, background, mu, shard):
+def seed_for(mode, C, background, mu, shard):
 
-    return SEED_OFFSET + 1000000 + 100000 * MODES.index(mode) + 10000 * BACKGROUNDS.index(background) + 100 * mu_index(mu) + shard
+    return SEED_OFFSET + 1000000 + 10000000 * MODE_CS[mode].index(C) + 100000 * MODES.index(mode) + 10000 * BACKGROUNDS.index(background) + 100 * mu_index(mu) + shard
 
 
 # index of a mu value, matched by value rather than identity
@@ -101,45 +101,47 @@ def stem(mode, mu, C, shard=None):
     return f"{mode}_C{C:g}_mu{mu:.4g}_k{KMODE}_{poly_tag}{shard_tag}"
 
 
-def shard_pickle(mode, background, mu, shard):
+def shard_pickle(mode, C, background, mu, shard):
 
-    return os.path.join(shard_dir(mode, background), f"results_{stem(mode, mu, MODE_C[mode], shard)}.pkl")
-
-
-def shard_checkpoint(mode, background, mu, shard):
-
-    return os.path.join(shard_dir(mode, background), f"results_{stem(mode, mu, MODE_C[mode], shard)}.ckpt")
+    return os.path.join(shard_dir(mode, background), f"results_{stem(mode, mu, C, shard)}.pkl")
 
 
-def shard_sidecar(mode, background, mu, shard):
+def shard_checkpoint(mode, C, background, mu, shard):
 
-    return os.path.join(shard_dir(mode, background), f"bdt_weights_{stem(mode, mu, MODE_C[mode], shard)}.npz")
-
-
-def merged_pickle(mode, background, mu):
-
-    return os.path.join(combo_dir(mode, background), f"results_{stem(mode, mu, MODE_C[mode])}.pkl")
+    return os.path.join(shard_dir(mode, background), f"results_{stem(mode, mu, C, shard)}.ckpt")
 
 
-def merged_sidecar(mode, background, mu):
+def shard_sidecar(mode, C, background, mu, shard):
 
-    return os.path.join(bdt_dir(mode, background), f"bdt_weights_{stem(mode, mu, MODE_C[mode])}.npz")
+    return os.path.join(shard_dir(mode, background), f"bdt_weights_{stem(mode, mu, C, shard)}.npz")
 
 
-# every (mode, background, mu, shard) in the scan
+def merged_pickle(mode, C, background, mu):
+
+    return os.path.join(combo_dir(mode, background), f"results_{stem(mode, mu, C)}.pkl")
+
+
+def merged_sidecar(mode, C, background, mu):
+
+    return os.path.join(bdt_dir(mode, background), f"bdt_weights_{stem(mode, mu, C)}.npz")
+
+
+# every (mode, C, background, mu, shard) in the scan
 def iter_shards():
 
     for mode in MODES:
-        for background in BACKGROUNDS:
-            for mu in MUS:
-                for shard in range(n_shards(mu)):
-                    yield mode, background, mu, shard
+        for C in MODE_CS[mode]:
+            for background in BACKGROUNDS:
+                for mu in MUS:
+                    for shard in range(n_shards(mu)):
+                        yield mode, C, background, mu, shard
 
 
-# every (mode, background, mu) configuration
+# every (mode, C, background, mu) configuration
 def iter_configs():
 
     for mode in MODES:
-        for background in BACKGROUNDS:
-            for mu in MUS:
-                yield mode, background, mu
+        for C in MODE_CS[mode]:
+            for background in BACKGROUNDS:
+                for mu in MUS:
+                    yield mode, C, background, mu

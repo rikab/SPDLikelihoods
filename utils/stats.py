@@ -360,7 +360,8 @@ def calc_test_statistic(
         one_sr_bin=True
         ):
 
-    np.random.seed(trial + 1)
+    # fit-start perturbations draw from here, the global RNG belongs to the toy generation
+    fit_rng = np.random.RandomState(trial + 1)
 
     n_alp = N_kappa + 1
 
@@ -457,7 +458,7 @@ def calc_test_statistic(
                         print(f"[DEBUG] Pre-fit curve_fit failed after {_max_pre_attempts} attempts — using last p0 as seed.")
                         popt = _p0
                         break
-                    _p0 = [v * (1 + 0.1 * np.random.randn()) for v in _p0]
+                    _p0 = [v * (1 + 0.1 * fit_rng.randn()) for v in _p0]
         else:
             popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf', max_nfev=prefit_iter)
         lambda_x0 = list(popt)
@@ -556,7 +557,7 @@ def calc_test_statistic(
                     print(f"[DEBUG] Null fit stuck at inf after {_max_inf_attempts} attempts — keeping inf result and continuing.")
                     break
                 # Perturb the seed slightly and retry
-                x0_null = [v * (1 + 0.1 * np.random.randn()) for v in x0_null]
+                x0_null = [v * (1 + 0.1 * fit_rng.randn()) for v in x0_null]
     
     else:  
         result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
@@ -629,10 +630,10 @@ def calc_test_statistic(
                     if debug:
                         print(f"[DEBUG] Alt fit stuck at inf after {_max_inf_attempts} attempts — keeping inf result and continuing.")
                     return r
-                _seed = [v * (1 + 0.5 * np.random.randn()) for v in _seed]
+                _seed = [v * (1 + 0.5 * fit_rng.randn()) for v in _seed]
 
         _rng_seeds = [
-            [v * (1 + 0.5 * np.random.randn()) for v in params0_alt]
+            [v * (1 + 0.5 * fit_rng.randn()) for v in params0_alt]
             for _ in range(5)
         ]
         _all_alt_seeds = [params0_alt, params0_alt_prefit] + _rng_seeds

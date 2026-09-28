@@ -13,7 +13,7 @@ def score_to_ratio(scores):
 
 
 # ensemble of BDT classifiers: fit on train/val, return raw ensemble-mean scores on the test set plus optional template/grid sets and histories
-def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1):
+def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1, verbose=True, loss_plot_path="/home/rmastand/poisson_likelihoods/bdt_losses.png"):
 
     # Define SR and SB from data_samples using mass column (col 0) and middle_bin_indices as SR bin edges
     sr_mask      = (data_samples[:, 0] >= middle_bin_indices[0]) & (data_samples[:, 0] <= middle_bin_indices[-1])
@@ -97,6 +97,17 @@ def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, h
 
         test_data_splits[i_fold] = X_test_fold
 
+        # constant score for a fold whose training set has no SR events
+        if not np.any(Y_train_fold == 1):
+            all_scores[fold_orig_idx] = 0.5
+            if X_template is not None:
+                template_scores_acc += 0.5
+            if X_grid is not None:
+                grid_scores_acc += 0.5
+            fold_histories[i_fold]["train"].append([])
+            fold_histories[i_fold]["val"].append([])
+            continue
+
         """
         SORT THE WEIGHTS OUT
         """
@@ -109,9 +120,11 @@ def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, h
         w_train_fold = class_weights_train.ravel()
         w_val_fold   = class_weights_val.ravel()
 
-        print(f"X train shape: {X_train_fold.shape}, Y train shape: {Y_train_fold.shape}, w train shape: {w_train_fold.shape}.")
-        print(f"X val shape: {X_val_fold.shape}, Y val shape: {Y_val_fold.shape}, w val shape: {w_val_fold.shape}.")
-        print(f"X test shape: {X_test_fold.shape} (SR: {n_SR_test}, SB: {n_SB_test}).")
+        # fold sizes
+        if verbose:
+            print(f"X train shape: {X_train_fold.shape}, Y train shape: {Y_train_fold.shape}, w train shape: {w_train_fold.shape}.")
+            print(f"X val shape: {X_val_fold.shape}, Y val shape: {Y_val_fold.shape}, w val shape: {w_val_fold.shape}.")
+            print(f"X test shape: {X_test_fold.shape} (SR: {n_SR_test}, SB: {n_SB_test}).")
 
         """
         INITIALIZE SCORE OBJECTS
@@ -128,7 +141,7 @@ def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, h
 
         for i_tree in range(hyperparams_dict["n_ensemble"]):
 
-            if i_tree % 10 == 0:
+            if verbose and i_tree % 10 == 0:
                 print("   Network number:", i_tree)
 
             eval_set = [(X_train_fold, Y_train_fold), (X_val_fold, Y_val_fold)]
@@ -181,13 +194,15 @@ def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, h
     if return_history:
         out["histories"] = fold_histories
 
-    plot_bdt_losses(fold_histories)
+    # loss curve figure, skipped when no path is given
+    if loss_plot_path is not None:
+        plot_bdt_losses(fold_histories, save_path=loss_plot_path)
 
     return out
 
 
 
-def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_template=None, X_grid=None, X_sts=None, return_history=False, seed=1):
+def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_template=None, X_grid=None, X_sts=None, return_history=False, seed=1, loss_plot_path="/home/rmastand/poisson_likelihoods/bdt_losses.png"):
 
 
     alt_test_data_splits = {}
@@ -270,7 +285,9 @@ def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_templ
     if return_history:
         out["histories"] = histories
 
-    plot_bdt_losses(histories)
+    # loss curve figure, skipped when no path is given
+    if loss_plot_path is not None:
+        plot_bdt_losses(histories, save_path=loss_plot_path)
 
     return out
 

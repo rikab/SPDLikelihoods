@@ -8,3 +8,4 @@ __pycache__/*
 *.pdf
 *.pyc
 *.pdf
+plot_notebooks/.notebook_backups/

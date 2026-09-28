@@ -55,6 +55,9 @@ hyperparams_dict = {
     "min_split_loss": 0,
     "max_delta_step": 0,
     "sampling_method": "uniform",
+    "train_frac": 0.45,
+    "val_frac": 0.1,
+    "test_frac": 0.45,
 }
 
 # x grid the per-toy learned BDT weight is logged on
@@ -226,6 +229,28 @@ def generate_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian'):
 
     return data_samples, ells, rs
 
+
+# S=0 sample in the SR bins only
+def generate_sr_background(true_B, true_C, mode, oversample):
+
+    sr_bin_info = {"bin_centers": middle_bin_centers, "middle_bin_indices": np.arange(len(middle_bin_centers))}
+    return generate(sr_bin_info, oversample * true_B, 0.0, C=true_C, mode=mode)[0]
+
+
+# SB mean of a weight, 1 when it is zero or not finite
+def sb_mean(weights, sb_mask):
+
+    mean = np.mean(weights[sb_mask]) if np.any(sb_mask) else np.nan
+    return mean if np.isfinite(mean) and np.abs(mean) > 1e-12 else 1.0
+
+
+# train, val, test pieces of one sample, each event assigned by its own coin flip
+def split_train_val_test(samples, train_frac, test_frac):
+
+    # global RNG so checkpoints reproduce the split, binomial counts keep the pieces Poisson
+    u = np.random.rand(len(samples))
+    return samples[u < train_frac], samples[(u >= train_frac) & (u < 1 - test_frac)], samples[u >= 1 - test_frac]
+
 # #########################
 # ########## RUN ##########
 # #########################
@@ -245,32 +270,47 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
-    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
     # ########## Test: Cut-and-Count (Approx FPR ~ 50%) ##########
     data_cut = data_samples[rs > rs.mean()]
     null_x0 = (true_B * np.mean(rs > rs.mean()), 0)
-    cut_t, cut_info = calc_test_statistic(data_cut, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+    cut_t, cut_info = calc_test_statistic(data_cut, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
+
+    # split fractions
+    train_frac = hyperparams_dict["train_frac"]
+    test_frac = hyperparams_dict["test_frac"]
+
+    # split indices of the toy's SR and SB, same window as run_lhco.py
+    sr_mask = (data_samples[:, 0] >= middle_bin_edges[0]) & (data_samples[:, 0] <= middle_bin_edges[-1])
+    sr_train_index, sr_val_index, sr_test_index = split_train_val_test(np.flatnonzero(sr_mask), train_frac, test_frac)
+    sb_test_index = split_train_val_test(np.flatnonzero(~sr_mask), train_frac, test_frac)[2]
+
+    # every weighted test sees only the test split
+    test_index = np.concatenate([sr_test_index, sb_test_index])
+    data_samples_test = data_samples[test_index]
+    ells_test = ells[test_index]
+    rs_test = rs[test_index]
 
     # ########## Test: \ell-Weights ##########
-    null_x0 = (true_B * np.mean(ells), estimate_kappa(ells))
-    ell_t, ell_info = calc_test_statistic(data_samples, ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+    null_x0 = (true_B * test_frac * np.mean(ells_test), estimate_kappa(ells_test))
+    ell_t, ell_info = calc_test_statistic(data_samples_test, ells_test, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
     # ########## Test: NP-ell ##########
-    np_ell_t, np_ell_info = calc_np_test_statistic(data_samples, ells, current_bin_info, true_B * current_bin_info['n_sr_bins'])
+    np_ell_t, np_ell_info = calc_np_test_statistic(data_samples_test, ells_test, current_bin_info, true_B * test_frac * current_bin_info['n_sr_bins'])
 
     # ########## Test: r-Weights ##########
-    null_x0 = (true_B * np.mean(rs), estimate_kappa(rs))
-    r_t, r_info = calc_test_statistic(data_samples, rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+    null_x0 = (true_B * test_frac * np.mean(rs_test), estimate_kappa(rs_test))
+    r_t, r_info = calc_test_statistic(data_samples_test, rs_test, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
     # ########## Test: PRL-Style ##########
-    null_x0 = (true_B * np.mean(ells), estimate_kappa(ells))
+    null_x0 = (true_B * test_frac * np.mean(ells_test), estimate_kappa(ells_test))
     estimated_lambdaB, estimated_lambdaS = poisson_info["alt_lambdaB"], poisson_info["alt_lambdaS"]
     estimated_mu = estimated_lambdaS / (estimated_lambdaS + estimated_lambdaB)
 
     if estimated_mu > 1e-3:
-        prl_ells = ReLU(rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
-        prl_t, prl_info = calc_test_statistic(data_samples, prl_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+        prl_ells = ReLU(rs_test - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
+        prl_t, prl_info = calc_test_statistic(data_samples_test, prl_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
     else:
         prl_t = poisson_t
         prl_info = poisson_info
@@ -297,42 +337,60 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
 
     fpr_grid = FPR_GRID if fpr_grid is None else fpr_grid
 
+    # S=0 background sample in the SR, label 0 in the training
+    bkg_samples = generate_sr_background(true_B, true_C, mode, oversample)
 
-    # TRAIN THE BDTS
+    # independent S=0 template in the SR for the FPR thresholds
+    X_template = generate_sr_background(true_B, true_C, mode, oversample)[:, 1:]
 
-    # "CATHODE" datasets: SR data vs an oversampled S=0 template, train and val
-    X_train, Y_train, w_train, X_val, Y_val, w_val, X_template = generate_IAD_data(true_S, true_B, current_bin_info, C=true_C, mode=mode, oversample=oversample)
+    # S=0 sample split with the same fractions
+    bkg_train, bkg_val, bkg_test = split_train_val_test(bkg_samples, train_frac, test_frac)
 
-    # raw BDT scores on the toy data and the held-out S=0 template, plus the weight grid when logging
+    # SR training and validation events from the split indices
+    SR_train = data_samples[sr_train_index]
+    SR_val = data_samples[sr_val_index]
+
+    # SR data against the S=0 sample, mass column dropped
+    X_train = np.concatenate([SR_train, bkg_train])[:, 1:]
+    Y_train = np.concatenate([np.ones(len(SR_train)), np.zeros(len(bkg_train))]).reshape(-1, 1)
+    X_val = np.concatenate([SR_val, bkg_val])[:, 1:]
+    Y_val = np.concatenate([np.ones(len(SR_val)), np.zeros(len(bkg_val))]).reshape(-1, 1)
+
+    # BDT scores on the test split, the template, and the weight grid when logging
     X_grid = bdt_weight_grid.reshape(-1, 1) if save_bdt_weights else None
-    bdt_out = bdt_scores(X_train, Y_train, w_train, X_val, Y_val, w_val, data_samples[:, 1:], hyperparams_dict, X_template=X_template, X_grid=X_grid)
+    bdt_seed = np.random.randint(1000000)
+    if len(SR_train) > 0 and len(SR_val) > 0:
+        bdt_out = bdt_scores(X_train, Y_train, X_val, Y_val, data_samples_test[:, 1:], hyperparams_dict, X_template=X_template, X_grid=X_grid, return_history=True, seed=bdt_seed, loss_plot_path=None)
+    else:
+        bdt_out = {"scores": np.full(len(data_samples_test), 0.5), "template_scores": np.full(len(X_template), 0.5), "grid_scores": np.full(len(bdt_weight_grid), 0.5), "histories": {0: {"train": [[]], "val": [[]]}}}
 
-    # scores to density ratios
+    # scores to density ratios, rescaled so the test split's SB mean r is 1
+    sb_mask = (data_samples_test[:, 0] < middle_bin_edges[0]) | (data_samples_test[:, 0] > middle_bin_edges[-1])
     bdt_rs = score_to_ratio(bdt_out["scores"])
-    template_rs = score_to_ratio(bdt_out["template_scores"])
+    sb_scale = sb_mean(bdt_rs, sb_mask)
+    bdt_rs = bdt_rs / sb_scale
+    template_rs = score_to_ratio(bdt_out["template_scores"]) / sb_scale
 
-    # log this toy's learned weight on the grid
+    # log the learned weight on the grid and the loss curves of fold 0, member 0
     if save_bdt_weights:
-        bdt_weight_log.append(score_to_ratio(bdt_out["grid_scores"]))
-        bdt_loss_log.append((bdt_out["member0_loss"]["validation_0"]["logloss"], bdt_out["member0_loss"]["validation_1"]["logloss"]))
+        bdt_weight_log.append(score_to_ratio(bdt_out["grid_scores"]) / sb_scale)
+        bdt_loss_log.append((bdt_out["histories"][0]["train"][0], bdt_out["histories"][0]["val"][0]))
 
-
-
- 
     # Test: BDT r-Weights
-    null_x0 = (true_B * np.mean(bdt_rs), estimate_kappa(bdt_rs))
-    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+    null_x0 = (true_B * test_frac * np.mean(bdt_rs), estimate_kappa(bdt_rs))
+    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples_test, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
     # Test: BDT ell-Weights, same ReLU transform as PRL-Style on the BDT-learned r
     if estimated_mu > 1e-3:
         bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
+        bdt_ells = bdt_ells / sb_mean(bdt_ells, sb_mask)
     else:
         bdt_ells = np.zeros_like(bdt_rs)
 
     # fall back to BDT-r when mu-hat is tiny or the ReLU clips every event (degenerate classifier)
     if np.any(bdt_ells > 0):
-        null_x0 = (true_B * np.mean(bdt_ells), estimate_kappa(bdt_ells))
-        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+        null_x0 = (true_B * test_frac * np.mean(bdt_ells), estimate_kappa(bdt_ells))
+        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples_test, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
     else:
         bdt_ell_t = bdt_r_t
         bdt_ell_info = bdt_r_info
@@ -342,7 +400,7 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     out[TEST_NAMES[8]] = bdt_ell_info
 
     # ########## Test: NP-BDT-ell ##########
-    np_bdt_ell_t, np_bdt_ell_info = calc_np_test_statistic(data_samples, bdt_ells, current_bin_info, true_B * current_bin_info['n_sr_bins'])
+    np_bdt_ell_t, np_bdt_ell_info = calc_np_test_statistic(data_samples_test, bdt_ells, current_bin_info, true_B * test_frac * current_bin_info['n_sr_bins'])
     np_bdt_ell_info["estimated_mu"] = estimated_mu
     out[TEST_NAMES[10]] = np_bdt_ell_info
 
@@ -351,8 +409,8 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
 
         threshold = fpr_threshold(template_rs, fpr)
         keep = bdt_rs > threshold
-        null_x0 = (true_B * np.mean(keep), 0)
-        fpr_t, fpr_info = calc_test_statistic(data_samples[keep], None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
+        null_x0 = (true_B * test_frac * np.mean(keep), 0)
+        fpr_t, fpr_info = calc_test_statistic(data_samples_test[keep], None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
         # in-sample template efficiency (validates the threshold) and the data efficiency
         fpr_info["fpr_nominal"] = fpr

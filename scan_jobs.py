@@ -6,24 +6,10 @@ import scan_config as sc
 
 
 # the command that produces one shard
-def command_for(mode, background, mu, shard):
+def command_for(mode, C, background, mu, shard):
 
-    return " ".join(["python3", "run_toys.py",
-                     "--mode", mode,
-                     "--mu", repr(mu),
-                     "--background", f"{background:g}",
-                     "--C", f"{sc.MODE_C[mode]:g}",
-                     "--kmode", sc.KMODE,
-                     "--ntoys", str(sc.shard_ntoys(mu, shard)),
-                     "--n-lambda", str(sc.N_LAMBDA),
-                     "--n-kappa", str(sc.N_KAPPA),
-                     "--n-bins", str(sc.N_BINS),
-                     "--n-sr-bins", str(sc.N_SR_BINS),
-                     "--rrm-noise", repr(sc.RRM_NOISE),
-                     "--fpr-grid", ",".join(f"{f:g}" for f in sc.FPR_GRID),
-                     "--shard", str(shard),
-                     "--seed", str(sc.seed_for(mode, background, mu, shard)),
-                     "--outdir", sc.shard_dir(mode, background)])
+    fpr_grid = ",".join(f"{f:g}" for f in sc.FPR_GRID)
+    return f"python3 run_toys.py --mode {mode} --mu {mu!r} --background {background:g} --C {C:g} --kmode {sc.KMODE} --ntoys {sc.shard_ntoys(mu, shard)} --n-lambda {sc.N_LAMBDA} --n-kappa {sc.N_KAPPA} --n-bins {sc.N_BINS} --n-sr-bins {sc.N_SR_BINS} --rrm-noise {sc.RRM_NOISE!r} --fpr-grid {fpr_grid} --shard {shard} --seed {sc.seed_for(mode, C, background, mu, shard)} --outdir {sc.shard_dir(mode, background)}"
 
 
 def main():
@@ -35,35 +21,36 @@ def main():
 
     # bucket every shard by state so --count can report without re-walking
     todo, resumable, done = [], 0, 0
-    for mode, background, mu, shard in sc.iter_shards():
+    for mode, C, background, mu, shard in sc.iter_shards():
 
-        if not args.all and os.path.exists(sc.shard_pickle(mode, background, mu, shard)):
+        if not args.all and os.path.exists(sc.shard_pickle(mode, C, background, mu, shard)):
             done += 1
             continue
 
-        if os.path.exists(sc.shard_checkpoint(mode, background, mu, shard)):
+        if os.path.exists(sc.shard_checkpoint(mode, C, background, mu, shard)):
             resumable += 1
 
-        todo.append((mode, background, mu, shard))
+        todo.append((mode, C, background, mu, shard))
 
     # background-ascending so the cheap low-B configs finish first and B=10000 runs last
-    todo.sort(key=lambda t: (sc.BACKGROUNDS.index(t[1]), sc.MODES.index(t[0]), sc.mu_index(t[2]), t[3]))
+    todo.sort(key=lambda t: (sc.BACKGROUNDS.index(t[2]), sc.MODES.index(t[0]), sc.MODE_CS[t[0]].index(t[1]), sc.mu_index(t[3]), t[4]))
 
     # the log directory has to exist before xargs redirects into it
     for mode in sc.MODES:
         for background in sc.BACKGROUNDS:
             os.makedirs(sc.log_dir(mode, background), exist_ok=True)
 
+    # summary instead of commands
     if args.count:
-        toys = sum(sc.shard_ntoys(mu, shard) for placeholder_mode, placeholder_background, mu, shard in todo)
+        toys = sum(sc.shard_ntoys(mu, shard) for placeholder_mode, placeholder_C, placeholder_background, mu, shard in todo)
         print(f"{len(todo)} shards to run ({toys} toys), {resumable} resumable from a checkpoint, {done} already done")
         return
 
     # one command per line with its log target, ready for xargs
     try:
-        for mode, background, mu, shard in todo:
-            log = os.path.join(sc.log_dir(mode, background), f"{sc.stem(mode, mu, sc.MODE_C[mode], shard)}.log")
-            print(f"{command_for(mode, background, mu, shard)} > {log} 2>&1")
+        for mode, C, background, mu, shard in todo:
+            log = os.path.join(sc.log_dir(mode, background), f"{sc.stem(mode, mu, C, shard)}.log")
+            print(f"{command_for(mode, C, background, mu, shard)} > {log} 2>&1")
     except BrokenPipeError:
         os._exit(0)
 

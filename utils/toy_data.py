@@ -3,26 +3,33 @@ from scipy.stats import norm, truncnorm
 
 
 
+# exactly n feature values from the toy's background law
+def background_features(n, C, mode):
+
+    if mode == "gaussian":
+        return np.random.normal(-C / 2, 1, n)
+    if mode == "rayleigh":
+        return np.random.rayleigh(1, n)
+    if mode == "bump":
+        return np.random.exponential(1, n)
+
+    # binary toy, -1 and +1 with equal odds
+    r = np.random.rand(n)
+    return (r < 0.5).astype(float) * -1 + (r >= 0.5).astype(float) * 1
+
+
 def generate(bin_info, B, S, C = 2, mode = 'binary'):
 
     bg_samples = []
-
 
     # Unpack bin info
     bin_centers = bin_info['bin_centers']
     middle_bin_indices = bin_info['middle_bin_indices']
 
+    # Poisson count per mass bin, then that many background draws
     for i in range(bin_centers.shape[0]):
         n_bkg = np.random.poisson(B)
-        if mode == 'gaussian':
-            xs = np.random.normal(-C/2, 1, n_bkg)
-        elif mode == "rayleigh":
-            xs = np.random.rayleigh(1, n_bkg)
-        elif mode == "bump":
-            xs = np.random.exponential(1, n_bkg)
-        else:
-            r = np.random.rand(n_bkg)
-            xs = (r < 0.5).astype(float) * -1 + (r >= 0.5).astype(float) * 1
+        xs = background_features(n_bkg, C, mode)
         mass = bin_centers[i] * np.ones_like(xs)
 
         bg_samples.append(np.vstack([mass, xs]).T)

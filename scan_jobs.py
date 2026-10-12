@@ -9,7 +9,11 @@ import scan_config as sc
 def command_for(mode, C, background, mu, shard):
 
     fpr_grid = ",".join(f"{f:g}" for f in sc.FPR_GRID)
-    return f"python3 run_toys.py --mode {mode} --mu {mu!r} --background {background:g} --C {C:g} --kmode {sc.KMODE} --ntoys {sc.shard_ntoys(mu, shard)} --n-lambda {sc.N_LAMBDA} --n-kappa {sc.N_KAPPA} --n-bins {sc.N_BINS} --n-sr-bins {sc.N_SR_BINS} --rrm-noise {sc.RRM_NOISE!r} --fpr-grid {fpr_grid} --shard {shard} --seed {sc.seed_for(mode, C, background, mu, shard)} --outdir {sc.shard_dir(mode, background)}"
+    command = f"python3 run_toys.py --mode {mode} --mu {mu!r} --background {background:g} --C {C:g} --kmode {sc.KMODE} --ntoys {sc.shard_ntoys(mu, shard)} --n-lambda {sc.N_LAMBDA} --n-kappa {sc.N_KAPPA} --n-bins {sc.N_BINS} --n-sr-bins {sc.N_SR_BINS} --rrm-noise {sc.RRM_NOISE!r} --fpr-grid {fpr_grid} --shard {shard} --seed {sc.seed_for(mode, C, background, mu, shard)} --outdir {sc.shard_dir(mode, background)}"
+
+    # test fraction of this run, absent for the default split
+    test_frac = sc.test_frac_for(mode, C, background)
+    return command if test_frac is None else f"{command} --test-frac {test_frac!r}"
 
 
 def main():

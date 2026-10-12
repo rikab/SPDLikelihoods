@@ -12,7 +12,7 @@ import xgboost as xgb
 
 from utils.stats import calc_test_statistic, calc_np_test_statistic, estimate_kappa, fpr_threshold, consolidate_dicts, ReLU
 
-from utils.toy_data import calc_r, generate, generate_IAD_data, calc_ell, default_C
+from utils.toy_data import background_features, calc_r, generate, generate_IAD_data, calc_ell, default_C
 
 from utils.bdt import bdt_scores, score_to_ratio
 
@@ -102,7 +102,7 @@ def main():
 
     # BDT options
     parser.add_argument("--skip-bdt", action="store_true", help="skip the BDT tests (run them separately)")
-    parser.add_argument("--oversample", type=int, default=5, help="S=0 template size relative to the background")
+    parser.add_argument("--oversample", type=int, default=5, help="S=0 events per real SR event in BDT training and validation, and the BDT-Cut template size relative to B")
     parser.add_argument("--fpr-grid", default=",".join(f"{f:g}" for f in FPR_GRID), help="comma-separated background efficiencies for the cut-and-count scan")
 
     # Binning options
@@ -115,9 +115,16 @@ def main():
     parser.add_argument("--checkpoint-every", type=int, default=100, help="toys between resume checkpoints")
 
     parser.add_argument("--shard", type=int, default=None, help="shard index, appended to the output filenames")
+    parser.add_argument("--test-frac", type=float, default=None, help="test fraction f, the rest split 80/20 into train and val; default train 0.45, val 0.1, test 0.45")
 
     args = parser.parse_args()
 
+
+    # test fraction f, the rest 80/20 into train and val
+    if args.test_frac is not None:
+        hyperparams_dict["test_frac"] = args.test_frac
+        hyperparams_dict["train_frac"] = 0.8 * (1 - args.test_frac)
+        hyperparams_dict["val_frac"] = 0.2 * (1 - args.test_frac)
 
     # collect arguments
     C = args.C if args.C is not None else default_C(args.mode)
@@ -180,7 +187,7 @@ def main():
     outpath = os.path.join(args.outdir, f"results_{stem}.pkl")
     ckpt_path = os.path.join(args.outdir, f"results_{stem}.ckpt")
 
-    results = run_toys(args.ntoys, true_S, true_B, C, args.rrm_noise, args.mode, args.n_lambda, args.n_kappa, args.kmode, args.skip_bdt, fpr_grid, checkpoint_path=ckpt_path, fingerprint=fingerprint, checkpoint_every=args.checkpoint_every)
+    results = run_toys(args.ntoys, true_S, true_B, C, args.rrm_noise, args.mode, args.n_lambda, args.n_kappa, args.kmode, args.skip_bdt, fpr_grid, checkpoint_path=ckpt_path, fingerprint=fingerprint, checkpoint_every=args.checkpoint_every, oversample=args.oversample)
 
     payload = {"results": results, "config": config, "test_names": list(results)}
 
@@ -257,10 +264,10 @@ def split_train_val_test(samples, train_frac, test_frac):
 
 
 # Generate one toy and run all the tests on it
-def run_single_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None):
+def run_single_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None, oversample = 5):
 
     data_samples, ells, rs = generate_toy(true_S, true_B, true_C, rrm_noise, mode)
-    return run_tests(data_samples, ells, rs, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, true_C, mode)
+    return run_tests(data_samples, ells, rs, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, true_C, mode, oversample)
 
 # Run all the tests on one dataset
 def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode = "free", skip_bdt = True, fpr_grid = None, true_S = None, true_C = None, mode = None, oversample = 5):
@@ -337,29 +344,27 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
 
     fpr_grid = FPR_GRID if fpr_grid is None else fpr_grid
 
-    # S=0 background sample in the SR, label 0 in the training
-    bkg_samples = generate_sr_background(true_B, true_C, mode, oversample)
-
     # independent S=0 template in the SR for the FPR thresholds
     X_template = generate_sr_background(true_B, true_C, mode, oversample)[:, 1:]
-
-    # S=0 sample split with the same fractions
-    bkg_train, bkg_val, bkg_test = split_train_val_test(bkg_samples, train_frac, test_frac)
 
     # SR training and validation events from the split indices
     SR_train = data_samples[sr_train_index]
     SR_val = data_samples[sr_val_index]
 
-    # SR data against the S=0 sample, mass column dropped
-    X_train = np.concatenate([SR_train, bkg_train])[:, 1:]
+    # S=0 class, exactly oversample times the real SR events of each piece
+    bkg_train = background_features(oversample * len(SR_train), true_C, mode).reshape(-1, 1)
+    bkg_val = background_features(oversample * len(SR_val), true_C, mode).reshape(-1, 1)
+
+    # SR data against the S=0 class, mass column dropped
+    X_train = np.concatenate([SR_train[:, 1:], bkg_train])
     Y_train = np.concatenate([np.ones(len(SR_train)), np.zeros(len(bkg_train))]).reshape(-1, 1)
-    X_val = np.concatenate([SR_val, bkg_val])[:, 1:]
+    X_val = np.concatenate([SR_val[:, 1:], bkg_val])
     Y_val = np.concatenate([np.ones(len(SR_val)), np.zeros(len(bkg_val))]).reshape(-1, 1)
 
     # BDT scores on the test split, the template, and the weight grid when logging
     X_grid = bdt_weight_grid.reshape(-1, 1) if save_bdt_weights else None
     bdt_seed = np.random.randint(1000000)
-    if len(SR_train) > 0 and len(SR_val) > 0:
+    if len(SR_train) > 0 and len(SR_val) > 0 and len(bkg_train) > 0:
         bdt_out = bdt_scores(X_train, Y_train, X_val, Y_val, data_samples_test[:, 1:], hyperparams_dict, X_template=X_template, X_grid=X_grid, return_history=True, seed=bdt_seed, loss_plot_path=None)
     else:
         bdt_out = {"scores": np.full(len(data_samples_test), 0.5), "template_scores": np.full(len(X_template), 0.5), "grid_scores": np.full(len(bdt_weight_grid), 0.5), "histories": {0: {"train": [[]], "val": [[]]}}}
@@ -424,7 +429,7 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
 
 
 # Function to loop over the above thing and format nicely
-def run_toys(N_toys, true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 0, N_kappas = 0, kmode = "fixed", skip_bdt = False, fpr_grid = None, checkpoint_path = None, fingerprint = None, checkpoint_every = 100):
+def run_toys(N_toys, true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 0, N_kappas = 0, kmode = "fixed", skip_bdt = False, fpr_grid = None, checkpoint_path = None, fingerprint = None, checkpoint_every = 100, oversample = 5):
 
     global bdt_weight_log, bdt_loss_log
 
@@ -448,7 +453,7 @@ def run_toys(N_toys, true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian
 
     for toy in tqdm.tqdm(range(start_toy, N_toys), initial=start_toy, total=N_toys):
 
-        r = run_single_toy(true_S, true_B, true_C, rrm_noise, mode, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid)
+        r = run_single_toy(true_S, true_B, true_C, rrm_noise, mode, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, oversample)
 
         for key in r:
             results_dict.setdefault(key, []).append(r[key])

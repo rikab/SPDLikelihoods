@@ -28,7 +28,7 @@ def main():
 
     grand_done = grand_total = 0
     for mode in sc.MODES:
-        for C in sc.MODE_CS[mode]:
+        for C in sc.SCAN_CS[mode]:
             for background in sc.BACKGROUNDS:
 
                 # toys and shards banked for one row

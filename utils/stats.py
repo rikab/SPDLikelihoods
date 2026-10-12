@@ -64,6 +64,12 @@ def binned_likelihood(data_counts, lambdas, kappa=None):
 
     return logL
 
+# Pearson chi2 per dof floored at 1
+def gamma(data_counts, lambdas, kappa, n_params):
+
+    pearson = np.sum((data_counts - lambdas)**2 / (kappa * lambdas))
+    return max(1.0, pearson / (len(data_counts) - n_params))
+
 def estimate_kappa(weights):
     return np.mean(weights**2) / np.mean(weights)
 
@@ -702,6 +708,30 @@ def calc_test_statistic(
     gamma_alt = gamma(gamma_counts, gamma_lambdas, gamma_kappas, n_params)
 
     
+
+    # per bin rates and kappas at the alt fit
+    alt_lambdas = np.array(lambda_fn(alt_lambda_coeffs, bin_centers), dtype=float)
+    alt_lambdas[middle_bin_indices] += result_alt_t.x[n_lam + n_alp]
+    alt_kappas = np.ones_like(alt_lambdas) if weights is None else legendre_basis(n_alp, bin_centers) @ result_alt_t.x[n_lam : n_lam + n_alp]
+    alt_kappas[middle_bin_indices] /= (1 + alt_k)
+
+    # SR collapsed into one bin as in the likelihood
+    if one_sr_bin:
+        sideband_bins = np.setdiff1d(np.arange(len(bin_centers)), middle_bin_indices)
+        sr_lambdas = alt_lambdas[middle_bin_indices]
+        sr_kappas = alt_kappas[middle_bin_indices]
+        sr_lambda = np.sum(sr_lambdas)
+        sr_kappa = np.sum(sr_lambdas * sr_kappas) / sr_lambda if sr_lambda > 0 else np.mean(sr_kappas)
+        gamma_counts = np.append(counts[sideband_bins], np.sum(counts[middle_bin_indices]))
+        gamma_lambdas = np.append(alt_lambdas[sideband_bins], sr_lambda)
+        gamma_kappas = np.append(alt_kappas[sideband_bins], sr_kappa)
+    else:
+        gamma_counts = counts
+        gamma_lambdas = alt_lambdas
+        gamma_kappas = alt_kappas
+
+    # Pearson chi2 per dof over the bins of the fit
+    gamma_alt = gamma(gamma_counts, gamma_lambdas, gamma_kappas, n_lam + 1)
 
     info_dict = {"null_lambdaB": np.sum(lambda_fn(null_lambda_coeffs, bin_centers)[middle_bin_indices]),
                  "null_lambda_coeffs": null_lambda_coeffs,

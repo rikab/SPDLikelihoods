@@ -731,7 +731,7 @@ def calc_test_statistic(
         gamma_kappas = alt_kappas
 
     # Pearson chi2 per dof over the bins of the fit
-    gamma_alt = gamma(gamma_counts, gamma_lambdas, gamma_kappas, n_lam + 1)
+    gamma_alt = gamma(gamma_counts, gamma_lambdas, gamma_kappas, n_lam + 1 + (n_alp if weights is not None else 0))
 
     info_dict = {"null_lambdaB": np.sum(lambda_fn(null_lambda_coeffs, bin_centers)[middle_bin_indices]),
                  "null_lambda_coeffs": null_lambda_coeffs,

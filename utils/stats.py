@@ -7,7 +7,7 @@ from scipy.optimize import minimize, LinearConstraint, curve_fit, NonlinearConst
 
 _max_inf_attempts = 100
 
-def clip_weights(weights, gamma_ratio=1.1):
+def clip_weights(weights, gamma_ratio=1.1, return_params=False):
 
     w3 = np.mean(weights**3)
     w2 = np.mean(weights**2)
@@ -33,7 +33,8 @@ def clip_weights(weights, gamma_ratio=1.1):
     # clip and restore the mean
     clipped = np.minimum(weights, cutoff)
 
-    clipped = clipped * weights.mean() / clipped.mean()
+    scale = weights.mean() / clipped.mean()
+    clipped = clipped * scale
 
     # print the skewness ratio again
     w3 = np.mean(clipped**3)
@@ -41,6 +42,10 @@ def clip_weights(weights, gamma_ratio=1.1):
     w1 = np.mean(clipped)
 
     print("clipped ratio: ", w3 * w1 / w2**2)
+
+    # the map min(w, cutoff) * scale, so other weights (the template) can be sent through it
+    if return_params:
+        return clipped, cutoff, scale
 
     return clipped
 
@@ -61,6 +66,12 @@ def binned_likelihood(data_counts, lambdas, kappa=None):
 
 def estimate_kappa(weights):
     return np.mean(weights**2) / np.mean(weights)
+
+
+def gamma(data_counts, lambdas, kappa, n_params):
+
+    pearson = np.sum((data_counts - lambdas)**2 / (kappa * lambdas))
+    return max(1.0, pearson / (len(data_counts) - n_params))
 
 def per_bin_kappa(data_col, weights, bins):
     kappas = np.full(len(bins) - 1, np.nan)
@@ -129,7 +140,29 @@ def ATLAS_bkg_6(coeffs, x):
     xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000.
     return p0 * (1 - xx)**p1 / (xx**(p2 + p3*np.log(xx)))
 
-def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices):
+
+def ATLAS_bkg_7(coeffs, x):
+    p0, p1, p2, p3, p4, p5 = coeffs
+    SB_WIDTH = SB_HIGH - SB_LOW
+    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000. 
+    return p0 * (1 - xx)**p1 / (xx**(p2 + p3*np.log(xx) + p4*np.log(xx)**2)) + p5
+
+def ATLAS_bkg_8(coeffs, x):
+    p0, p1, p2, p3, p4, p5, p6 = coeffs
+    SB_WIDTH = SB_HIGH - SB_LOW
+    xx = (SB_LOW + SB_WIDTH * (x + 1) / 2) / 13000. 
+    return p0 * (1 - xx)**p1 / (xx**(p2 + p3*np.log(xx) + p4*np.log(xx)**2+ p6*np.log(xx)**3)) + p5
+
+def exp_poly_background(coeffs, x):
+    # last coefficient is an additive constant, the rest are Legendre coefficients in the exponent
+    *poly_coeffs, c = coeffs
+    return np.exp(legendre_basis(len(poly_coeffs), x) @ np.asarray(poly_coeffs)) + c
+
+
+
+
+
+def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices, N_lambda=5):
     SB_WIDTH = SB_HIGH - SB_LOW
     xx = (SB_LOW + SB_WIDTH * (bin_centers + 1) / 2) / 13000.
 
@@ -194,6 +227,25 @@ def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices):
         #x0 = [max(p0, 1.0)] + shape_params
         x0 = [np.mean(counts), 100, 10, 1]
         bounds = [(0.0, None), (0.0, None), (None, None), (None, None)]
+
+    elif lambda_fn == ATLAS_bkg_7:
+        x0 = [np.mean(counts), 100, 10, 1, 0, 0]
+        # additive offset p5 >= 0, otherwise L-BFGS-B can drive lambda negative where the likelihood is unphysical
+        bounds = [(0.0, None), (0.0, None), (None, None), (None, None), (None, None), (0.0, None)]
+
+    elif lambda_fn == ATLAS_bkg_8:
+        # param order: p0, p1, p2, p3, p4, p5 (offset), p6 (log^3 coefficient)
+        x0 = [np.mean(counts), 100, 10, 1, 0, 0, 0]
+        # additive offset p5 >= 0, otherwise L-BFGS-B can drive lambda negative where the likelihood is unphysical
+        bounds = [(0.0, None), (0.0, None), (None, None), (None, None), (None, None), (0.0, None), (None, None)]
+
+    elif lambda_fn == exp_poly_background:
+        # log-linear least squares on the sideband, N_lambda + 1 Legendre coefficients, plus a trailing additive constant seeded at 0
+        n_coeffs = N_lambda + 1
+        A = legendre_basis(n_coeffs, bin_centers[sb_mask])
+        x0 = list(np.linalg.lstsq(A, np.log(counts_m), rcond=None)[0]) + [0.0]
+        # additive constant >= 0 so lambda stays positive
+        bounds = [(None, None)] * n_coeffs + [(0.0, None)]
 
     else:
         raise ValueError(f"Unknown lambda_fn: {lambda_fn}")
@@ -280,6 +332,8 @@ def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, lam
 # ########## TEST STATISTICS ##########
 
 REPEAT_FITS = True
+prefit_iter = 100000
+
 
 
 
@@ -291,11 +345,12 @@ def calc_test_statistic(
         bin_info, 
         null_x0=None, 
         method="SLSQP", 
+        #method="L-BFGS-B",
         N_lambda=0, 
         N_kappa=0, 
         kmode="fixed", 
-        pin_kappa=False,
-          lambda_fn=None, 
+        pin_kappa=True,
+        lambda_fn=None, 
         lambda_x0=None, 
         lambda_bounds=None,
         debug=False,
@@ -351,7 +406,7 @@ def calc_test_statistic(
     elif callable(lambda_x0):
         lambda_x0 = list(lambda_x0(null_x0))
     else:
-        lambda_x0, lambda_bounds = atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices)
+        lambda_x0, lambda_bounds = atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices, N_lambda)
       
 
     # lambda parameter count comes from the seed, unbounded by default
@@ -387,11 +442,16 @@ def calc_test_statistic(
             _n_pre_attempts = 0
             _max_pre_attempts = 10
             _p0 = list(p0)
+            _x = bin_centers[sb_mask]
+            _y = counts[sb_mask]
+            _finite_mask = np.isfinite(_x) & np.isfinite(_y)
+            _x = _x[_finite_mask]
+            _y = _y[_finite_mask]
             while not _pre_fit_success:
                 try:
-                    popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=_p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=50000)
+                    popt, _ = curve_fit(pre_fit_func, _x, _y, p0=_p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=prefit_iter)
                     _pre_fit_success = True
-                except RuntimeError:
+                except (RuntimeError, ValueError):
                     _n_pre_attempts += 1
                     if _n_pre_attempts >= _max_pre_attempts:
                         print(f"[DEBUG] Pre-fit curve_fit failed after {_max_pre_attempts} attempts — using last p0 as seed.")
@@ -399,7 +459,7 @@ def calc_test_statistic(
                         break
                     _p0 = [v * (1 + 0.1 * np.random.randn()) for v in _p0]
         else:
-            popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf', max_nfev=50000)
+            popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf', max_nfev=prefit_iter)
         lambda_x0 = list(popt)
 
     else:
@@ -432,7 +492,7 @@ def calc_test_statistic(
 
     # Minimizer options
     if method == "SLSQP":
-        opts = {"ftol": 1e-12, "maxiter": 20000}
+        opts = {"ftol": 1e-12, "maxiter": 100000}
 
         # Positivity constraint: kappa polynomial >= 0 at all bins, lambda too when Legendre
         A_kappa = legendre_basis(n_alp, bin_centers)
@@ -500,6 +560,28 @@ def calc_test_statistic(
     
     else:  
         result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
+
+    def _null_ok(r):
+        return not (np.isinf(r.fun) or np.isnan(r.fun))
+
+    # Null multi-start (mirrors the alt): perturbed seeds around the prefit, keep the lowest -2L
+    if REPEAT_FITS:
+        if debug:
+            print(f"[null fit] seed 0: prefit, success={result_null_t.success}, status={result_null_t.status}, -2L={result_null_t.fun:.4f}, msg={result_null_t.message}")
+        _null_best_label = "prefit (idx 0)"
+        for _i in range(5):
+            _s = [v * (1 + 0.1 * np.random.randn()) for v in x0_null]
+            _r = minimize(fun=null_fun, x0=_s, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
+            if debug:
+                print(f"[null fit] seed {_i + 1}: random {_i + 1}, success={_r.success}, status={_r.status}, -2L={_r.fun:.4f}, msg={_r.message}")
+            if _null_ok(_r) and (not _null_ok(result_null_t) or _r.fun < result_null_t.fun):
+                result_null_t = _r
+                _null_best_label = f"random {_i + 1} (idx {_i + 1})"
+        if debug:
+            print(f"[null fit] best seed: {_null_best_label}, -2L = {result_null_t.fun:.4f}")
+
+    if not result_null_t.success:
+        print(f"[WARN null fit] {name} trial {trial}: status={result_null_t.status}, msg={result_null_t.message}, -2L={result_null_t.fun}")
 
 
 
@@ -591,6 +673,33 @@ def calc_test_statistic(
 
     t = max(null_m2L - alt_m2L, 0.0)
 
+    # per bin rates and kappas at the alt fit
+    alt_lambdas = np.array(lambda_fn(alt_lambda_coeffs, bin_centers), dtype=float)
+    alt_lambdas[middle_bin_indices] += result_alt_t.x[n_lam + n_alp]
+    alt_kappas = np.ones_like(alt_lambdas) if weights is None else legendre_basis(n_alp, bin_centers) @ result_alt_t.x[n_lam : n_lam + n_alp]
+    alt_kappas[middle_bin_indices] /= (1 + alt_k)
+
+    # SR collapsed into one bin as in the likelihood
+    if one_sr_bin:
+        sideband_bins = np.setdiff1d(np.arange(len(bin_centers)), middle_bin_indices)
+        sr_lambdas = alt_lambdas[middle_bin_indices]
+        sr_kappas = alt_kappas[middle_bin_indices]
+        sr_lambda = np.sum(sr_lambdas)
+        sr_kappa = np.sum(sr_lambdas * sr_kappas) / sr_lambda if sr_lambda > 0 else np.mean(sr_kappas)
+        gamma_counts = np.append(counts[sideband_bins], np.sum(counts[middle_bin_indices]))
+        gamma_lambdas = np.append(alt_lambdas[sideband_bins], sr_lambda)
+        gamma_kappas = np.append(alt_kappas[sideband_bins], sr_kappa)
+    else:
+        gamma_counts = counts
+        gamma_lambdas = alt_lambdas
+        gamma_kappas = alt_kappas
+
+    # Pearson chi2 per dof over the bins of the fit
+    n_params =   n_lam + 1
+    if (weights is not None):
+        n_params += (n_alp + 1) 
+    gamma_alt = gamma(gamma_counts, gamma_lambdas, gamma_kappas, n_params)
+
     
 
     info_dict = {"null_lambdaB": np.sum(lambda_fn(null_lambda_coeffs, bin_centers)[middle_bin_indices]),
@@ -608,7 +717,9 @@ def calc_test_statistic(
 
                  "alt_m2L": result_alt_t.fun,
                  "alt_seed_used": alt_seed_used,
-                 "t": t}
+                 "t": t,
+                 "gamma": gamma_alt,
+                 "t_prime": t / gamma_alt}
 
     if debug:
         from rikabplotlib.plot_utils import newplot
@@ -640,209 +751,6 @@ def calc_test_statistic(
 
 
     return t, info_dict
-
-
-# KDE variant: background estimated by gaussian_kde on all data; no parametric fit.
-def calc_test_statistic_kde(
-        data,
-        weights,
-        bin_info,
-        bw_method=None,
-        N_kappa=0,
-        kmode="fixed",
-        pin_kappa=False,
-        debug=False,
-        trial=0,
-        name="",
-        mu=None,
-        one_sr_bin=True
-        ):
-
-    from scipy.stats import gaussian_kde
-
-    # Change 1: no np.random.seed — randomization/retry logic is gone entirely.
-
-    n_alp = N_kappa + 1
-
-    bin_info = dict(bin_info)
-    bin_info['one_sr_bin'] = one_sr_bin
-
-    bin_centers = bin_info["bin_centers"]
-    bins = bin_info["bins"]
-    middle_bin_indices = bin_info["middle_bin_indices"]
-    middle_bin_edges = bin_info["middle_bin_edges"]
-
-    if weights is not None:
-        sb_mask = (data[:, 0] < middle_bin_edges[0]) | (data[:, 0] > middle_bin_edges[-1])
-        sb_sum = np.sum(weights[sb_mask])
-        kappa_pin = np.sum(weights[sb_mask]**2) / sb_sum if sb_sum > 0 else 1.0
-    else:
-        kappa_pin = 1.0
-
-    counts = np.histogram(data[:, 0], bins=bins, weights=weights)[0]
-
-    # Change 2: replace pre_fit + null minimize over lambda params with a single KDE fit.
-    # KDE is fit to ALL data (not just SB) so it captures the full shape without extrapolation.
-    # kde_lambdas[i] = expected event count in bin i under the background-only hypothesis.
-    total_weight = np.sum(weights) if weights is not None else float(len(data))
-    kde = gaussian_kde(data[:, 0], bw_method=bw_method, weights=weights)
-    bin_widths = np.diff(bins)
-    kde_lambdas = kde(bin_centers) * bin_widths * total_weight
-
-    # plot the null fit
-    plt.figure()
-    plt.plot(bin_centers, kde_lambdas, color='blue', label='null')
-    plt.hist(data[:, 0], bins=bins, weights=weights, histtype='stepfilled', color='gray', label='data', alpha=0.5)
-    plt.xlabel('Mass')
-    plt.legend()
-    plt.savefig("kde_null_fit_" + name + f"_trial{trial}.png")
-    plt.close()
-
-    # k handling: identical to original
-    alt_has_k = (kmode != "fixed")
-    profile_null_k = (kmode == "profile")
-
-  
-
-    # Change 3: parameter vectors no longer include lambda coefficients.
-    # Kappa params start at index 0 (was n_lam in the original).
-    kappa_x0 = [kappa_pin] + [0.0] * N_kappa
-    if pin_kappa:
-        kappa_bounds = [(kappa_pin, kappa_pin)] + [(0.0, 0.0)] * N_kappa
-    else:
-        kappa_bounds = [(0.0, None)] + [(None, None)] * N_kappa
-
-    x0_null = kappa_x0[:]
-    null_bounds = kappa_bounds[:]
-    if profile_null_k:
-        x0_null = x0_null + [-0.01]
-        null_bounds = null_bounds + [(None, 0)]
-
-    opts = {"ftol": 1e-12, "maxiter": 20000}
-
-    # Kappa positivity constraint (lambda positivity is guaranteed by KDE; no lambda constraint needed)
-    if N_kappa > 0:
-        A_kappa = legendre_basis(n_alp, bin_centers)
-        n_extra_null = 1 if profile_null_k else 0
-        C_null = np.hstack([A_kappa, np.zeros((len(bin_centers), n_extra_null))])
-        n_extra_alt = 2 if alt_has_k else 1
-        C_alt = np.hstack([A_kappa, np.zeros((len(bin_centers), n_extra_alt))])
-        null_constraints = [LinearConstraint(C_null, lb=0, ub=np.inf)]
-        alt_constraints = [LinearConstraint(C_alt, lb=0, ub=np.inf)]
-    else:
-        null_constraints = []
-        alt_constraints = []
-
-    # Change 4: likelihood closures capture kde_lambdas as fixed background.
-    # A single helper evaluates the full binned likelihood given kappa_coeffs, lambdaS, k.
-    def _eval_lik(kappa_coeffs, lambdaS, k):
-        lambdas = kde_lambdas.copy()
-        if weights is None:
-            kappas = np.ones_like(lambdas)
-        else:
-            kappas = (legendre_basis(n_alp, bin_centers) @ kappa_coeffs).copy()
-        lambdas[middle_bin_indices] -= lambdaS
-        kappas[middle_bin_indices] /= (1 + k)
-        if bin_info.get('one_sr_bin', False):
-            sr_lams = lambdas[middle_bin_indices]
-            sr_kaps = kappas[middle_bin_indices]
-            sr_lam = np.sum(sr_lams)
-            sr_kap = np.sum(sr_lams * sr_kaps) / sr_lam if sr_lam > 0 else np.mean(sr_kaps)
-            sr_cnt = np.sum(counts[middle_bin_indices])
-            sb_m = np.ones(len(lambdas), dtype=bool)
-            sb_m[middle_bin_indices] = False
-            lambdas = np.append(lambdas[sb_m], sr_lam)
-            kappas = np.append(kappas[sb_m], sr_kap)
-            eff_counts = np.append(counts[sb_m], sr_cnt)
-        else:
-            eff_counts = counts
-        return -2 * binned_likelihood(eff_counts, lambdas, kappas)
-
-    def _null_fn(params):
-        k = params[n_alp] if profile_null_k else 0.0
-        return _eval_lik(params[:n_alp], 0.0, k)
-
-    def _alt_fixedk_fn(params):
-        return _eval_lik(params[:n_alp], params[n_alp], 0.0)
-
-    def _alt_fn(params):
-        return _eval_lik(params[:n_alp], params[n_alp], params[n_alp + 1])
-
-    # Change 5: null minimize is now low-dimensional (kappa only) — no REPEAT_FITS needed.
-    result_null_t = minimize(fun=_null_fn, x0=x0_null, method="SLSQP", options=opts,
-                             bounds=null_bounds, constraints=null_constraints)
-
-    sr_kde_background = np.sum(kde_lambdas[middle_bin_indices])
-    observed_sr = np.sum(counts[middle_bin_indices])
-    # Mirrored from original: since we subtract lambdaS, optimal lambdaS = kde - observed
-    lambdaS_seed = max((sr_kde_background - observed_sr) / len(middle_bin_indices), 0.0)
-
-    # Change 6: alt seeds only need kappa + lambdaS + k; no lambda-seed or multi-seed retry.
-    alt_bounds = kappa_bounds[:] + [(0, None)]
-    if not alt_has_k:
-        params0_alt = list(result_null_t.x[:n_alp]) + [lambdaS_seed]
-        alt_fun = _alt_fixedk_fn
-    elif profile_null_k:
-        params0_alt = list(result_null_t.x[:n_alp]) + [lambdaS_seed, result_null_t.x[-1]]
-        alt_fun = _alt_fn
-        alt_bounds = alt_bounds + [(None, 0)]
-    else:
-        params0_alt = list(result_null_t.x[:n_alp]) + [lambdaS_seed, -0.01]
-        alt_fun = _alt_fn
-        alt_bounds = alt_bounds + [(None, 0)]
-
-    result_alt_t = minimize(fun=alt_fun, x0=params0_alt, method="SLSQP", options=opts,
-                            bounds=alt_bounds, constraints=alt_constraints)
-
-    # Format results
-    null_m2L = result_null_t.fun
-    alt_m2L = result_alt_t.fun
-    null_k = result_null_t.x[-1] if profile_null_k else 0.0
-    alt_k = result_alt_t.x[n_alp + 1] if alt_has_k else 0.0
-
-    t = max(null_m2L - alt_m2L, 0.0)
-
-    # Change 7: info_dict replaces lambda_coeffs with kde_lambdas (same for null and alt).
-    # alt_seed_used removed — there is no multi-seed retry.
-    info_dict = {
-        "null_lambdaB": sr_kde_background,
-        "null_kde_lambdas": kde_lambdas,
-        "null_kappaB": result_null_t.x[0],
-        "null_kappa_coeffs": result_null_t.x[:n_alp],
-        "null_k": null_k,
-        "null_m2L": null_m2L,
-        "alt_lambdaB": sr_kde_background,
-        "alt_kde_lambdas": kde_lambdas,
-        "alt_kappaB": result_alt_t.x[0],
-        "alt_kappa_coeffs": result_alt_t.x[:n_alp],
-        "alt_lambdaS": result_alt_t.x[n_alp] * len(middle_bin_indices),
-        "alt_k": alt_k,
-        "alt_m2L": alt_m2L,
-        "t": t,
-    }
-
-    if debug:
-        from rikabplotlib.plot_utils import newplot
-        import matplotlib.pyplot as plt
-        fig, ax = newplot("full", use_tex=False)
-        plt.hist(data[:,0], bins=bins, histtype='stepfilled', color='gray', label="data", alpha=0.5)
-        if weights is not None:
-            plt.hist(data[:,0], weights=weights, bins=bins, histtype='step', color='black', label="weighted data", alpha=0.5)
-        # Change 8: debug plot shows KDE background instead of lambda_fn curve
-        plt.plot(bin_centers, kde_lambdas, color='blue', label="KDE background")
-        plt.xlabel('Mass [GeV]')
-        plt.ylabel('Events')
-        plt.legend()
-        mu_tag = f"_MU{mu}" if mu is not None else ""
-        plt.savefig("bad_fit_debug_" + name + mu_tag + f"_trial{trial}.png")
-        plt.close()
-
-        print(f"Results for {name}, trial {trial}:")
-        for key in info_dict:
-            print(f"{key}: {info_dict[key]}")
-
-    return t, info_dict
-
 
 # Neyman-Pearson test
 def calc_np_test_statistic(data, weights, bin_info, lambdaB):
@@ -958,7 +866,7 @@ def curve_fit_m_inv(
     cf_lower = [x[0] if x[0] is not None else -np.inf for x in lambda_bounds]
     cf_upper = [x[1] if x[1] is not None else  np.inf for x in lambda_bounds]
 
-    popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=50000)
+    popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=prefit_iter)
     lambda_x0 = list(popt)
 
     kappa_x0 = [kappa_pin] + [0.0] * N_kappa
@@ -970,7 +878,7 @@ def curve_fit_m_inv(
 
     # Minimizer options
     if method == "SLSQP":
-        opts = {"ftol": 1e-12, "maxiter": 20000}
+        opts = {"ftol": 1e-12, "maxiter": 100000}
 
         # Positivity constraint: polynomial >= 0 at all bins
         A_lambda = legendre_basis(n_lam, bin_centers)

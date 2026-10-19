@@ -13,9 +13,9 @@ import argparse
 from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold, curve_fit_m_inv
 
 from utils.bdt import bdt_scores, score_to_ratio
-from utils.lhco import pull_total_data, generate_IAD_data
+from utils.lhco import pull_total_data, pull_total_labels, generate_IAD_data
 
-from utils.stats import legendre_basis, poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, clip_weights
+from utils.stats import legendre_basis, poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, ATLAS_bkg_7, ATLAS_bkg_8, exp_poly_background, clip_weights
 
 np.seterr(divide='ignore', over='ignore', invalid='ignore')
 
@@ -38,6 +38,7 @@ parser.add_argument("--n_alphas", type=int, default=0)
 parser.add_argument("--MODE", type=str, default="iad")
 parser.add_argument("--STAGE", type=str, default="run", choices=["run", "consolidate"])
 parser.add_argument("--DEBUG", action="store_true", default=False)
+parser.add_argument("--TEST_FRAC", type=float, default=0.5)
 
 
 
@@ -45,8 +46,11 @@ args = parser.parse_args()
 n_bins = args.NUM_BINS_TOTAL
 n_sr_bins = args.NUM_BINS_SR # 15*5 # should be odd
 N_TRIALS = args.TRIAL_STOP - args.TRIAL_START
+SUFFIX = ""
+ONE_SR_BIN = True
 
 ff_dict = {
+    "poly_background_3":poly_background,
     "poly_background_5":poly_background,
     "poly_background_7":poly_background,
     "poly_background_9":poly_background,
@@ -57,19 +61,28 @@ ff_dict = {
     "ATLAS_bkg_4":ATLAS_bkg_4,
     "ATLAS_bkg_5":ATLAS_bkg_5,
     "ATLAS_bkg_6":ATLAS_bkg_6,
+    "ATLAS_bkg_7":ATLAS_bkg_7,
+    "ATLAS_bkg_8":ATLAS_bkg_8,
+    "exp_poly_background_3":exp_poly_background,
+    "exp_poly_background_5":exp_poly_background,
+    "exp_poly_background_7":exp_poly_background,
+    "exp_poly_background_9":exp_poly_background,
+    "exp_poly_background_11":exp_poly_background,
 }
 
-plots_dir = f"plots_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}"
+plots_dir = f"plots_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}{SUFFIX}"
 if not os.path.exists(plots_dir):
     os.makedirs(plots_dir)
 
-pickles_dir = f"pickles_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}"
+pickles_dir = f"pickles_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}{SUFFIX}"
 if not os.path.exists(pickles_dir):
     os.makedirs(pickles_dir)
     
 
 fit_function = ff_dict[args.FIT_FUNC]
-if args.FIT_FUNC == "poly_background_5":
+if args.FIT_FUNC == "poly_background_3":
+    n_lambdas = 3
+elif args.FIT_FUNC == "poly_background_5":
     n_lambdas = 5
 elif args.FIT_FUNC == "poly_background_7":
     n_lambdas = 7
@@ -77,6 +90,8 @@ elif args.FIT_FUNC == "poly_background_9":
     n_lambdas = 9
 elif args.FIT_FUNC == "poly_background_11":
     n_lambdas = 11
+elif args.FIT_FUNC.startswith("exp_poly_background_"):
+    n_lambdas = int(args.FIT_FUNC.split("_")[-1])
 else:
     n_lambdas = 21
 
@@ -89,6 +104,7 @@ MODE = args.MODE
 MU = args.MU
 background = args.BACKGROUND
 signal = float(MU) / (1 - float(MU)) * background
+
 
 # Fit settings
 
@@ -166,8 +182,8 @@ def normalize_weight_by_sb_mean(weights, sb_mask):
 
     sb_mean = np.mean(weights[sb_mask])
     if np.isfinite(sb_mean) and np.abs(sb_mean) > 1e-12:
-        return weights / sb_mean
-    return weights
+        return weights / sb_mean, sb_mean
+    return weights, 1.0
 
 
 # Run all the tests on one dataset
@@ -189,9 +205,8 @@ def run_tests(
         TRIAL=0, 
         seed=1, 
         debug=False,
-        train_frac=0.45, 
-        val_frac=0.1, 
-        test_frac=0.45
+        test_frac=0.5,
+        data_labels=None
         ):
 
 
@@ -231,8 +246,7 @@ def run_tests(
 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
-    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson", mu=MU)
-
+    poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson", mu=MU, one_sr_bin=ONE_SR_BIN)
 
     # # ########## Test: Cut-and-Count (Approx FPR ~ 50%) ##########
     # data_cut = data_samples[rs > rs.mean()]
@@ -249,9 +263,9 @@ def run_tests(
 
     # # ########## Test: PRL-Style ##########
     # null_x0 = (true_B * np.mean(ells), estimate_kappa(ells))
-    estimated_lambdaB, estimated_lambdaS = poisson_info["alt_lambdaB"], poisson_info["alt_lambdaS"]
-    estimated_mu = estimated_lambdaS / (estimated_lambdaS + estimated_lambdaB)
-
+    # estimated_lambdaB, estimated_lambdaS = poisson_info["alt_lambdaB"], poisson_info["alt_lambdaS"]
+    # estimated_mu = estimated_lambdaS / (estimated_lambdaS + estimated_lambdaB)
+    
     # if estimated_mu > 1e-3:
     #     prl_ells = ReLU(rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
     #     prl_t, prl_info = calc_test_statistic(data_samples, prl_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
@@ -290,10 +304,12 @@ def run_tests(
     sr_mask     = (data_samples[:, 0] >= middle_bin_edges[0]) & (data_samples[:, 0] <= middle_bin_edges[-1])
     SR_set = data_samples[sr_mask, :]
     SB_set = data_samples[~sr_mask, :]
+    SR_lab = data_labels[sr_mask]
+    SB_lab = data_labels[~sr_mask]
 
-    # shuffle before splitting
-    SR_set = shuffle(SR_set, random_state=seed)
-    SB_set = shuffle(SB_set, random_state=seed)
+    # shuffle before splitting, the labels follow their events
+    SR_set, SR_lab = shuffle(SR_set, SR_lab, random_state=seed)
+    SB_set, SB_lab = shuffle(SB_set, SB_lab, random_state=seed)
     bkg_samples   = shuffle(bkg_samples,    random_state=seed)
 
     # split SR and bkg into train / val / test
@@ -301,25 +317,29 @@ def run_tests(
     n_SB = len(SB_set)
     n_bkg = len(bkg_samples)
 
-    assert abs(train_frac + val_frac + test_frac - 1.0) < 1e-9, "train_frac + val_frac + test_frac must sum to 1"
+    rng = np.random.default_rng(seed)
 
-    sr_train_end = int(n_SR  * train_frac)
-    sr_val_end   = n_SR  - int(n_SR  * test_frac)
-    sb_train_end = int(n_SB  * train_frac)
-    sb_val_end   = n_SB  - int(n_SB  * test_frac)
-    bk_train_end = int(n_bkg * train_frac)
-    bk_val_end   = n_bkg - int(n_bkg * test_frac)
+    # Test split for data: each event is independently assigned to test with probability test_frac (Binomial draw)
+    sr_test_mask  = rng.random(n_SR)  < test_frac
+    sb_test_mask  = rng.random(n_SB)  < test_frac
 
-    SR_train      = SR_set[:sr_train_end]
-    SR_val        = SR_set[sr_train_end:sr_val_end]
-    SR_test       = SR_set[sr_val_end:]
+    SR_test  = SR_set[sr_test_mask]
+    SR_rem   = SR_set[~sr_test_mask]
 
+    SB_test  = SB_set[sb_test_mask]
 
-    SB_test       = SB_set[sb_val_end:]
+    # truth labels of the test events, in the row order of X_test
+    y_test = np.concatenate([SR_lab[sr_test_mask], SB_lab[sb_test_mask]])
 
+    # Train-val split is always 80-20 of the remaining (non-test) events
+    sr_train_end  = int(len(SR_rem)  * 0.8)
+    bk_train_end  = int(n_bkg        * 0.8)
+
+    SR_train  = SR_rem[:sr_train_end]
+    SR_val    = SR_rem[sr_train_end:]
 
     bkg_train = bkg_samples[:bk_train_end]
-    bkg_val   = bkg_samples[bk_train_end:bk_val_end]
+    bkg_val   = bkg_samples[bk_train_end:]
 
 
 
@@ -335,7 +355,6 @@ def run_tests(
 
     # scores to density ratios
     bdt_rs = score_to_ratio(bdt_out["scores"])
-    bdt_template_rs = score_to_ratio(bdt_out["template_scores"])
 
     data_samples_test = X_test
 
@@ -353,8 +372,8 @@ def run_tests(
         plt.legend()
         plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_r_weights_hist_prenormalization.png")
         plt.close()
-    bdt_rs = normalize_weight_by_sb_mean(bdt_rs, sb_mask)
-    bdt_rs = clip_weights(bdt_rs)
+    bdt_rs, sb_mean = normalize_weight_by_sb_mean(bdt_rs, sb_mask)
+    # bdt_rs, clip_cutoff, clip_scale = clip_weights(bdt_rs, return_params=True)
     if debug:
         #histogram the bdt r, ell weights separately in the SB, SR
         plt.figure()
@@ -370,16 +389,29 @@ def run_tests(
 
     
     
+    # the S=0 template goes through the same SB-mean normalization (clipping is off) as bdt_rs, so the FPR threshold lives in the space it is applied in
     template_rs = score_to_ratio(bdt_out["template_scores"])
+    template_rs = template_rs / sb_mean
+    # template_rs = np.minimum(template_rs / sb_mean, clip_cutoff) * clip_scale
 
 
 
 
     # ########## Test: BDT r-Weights ##########
     null_x0 = (true_B * test_frac * np.mean(bdt_rs), estimate_kappa(bdt_rs))
-    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples_test, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-r-Weights", mu=MU)
+    bdt_r_t, bdt_r_info = calc_test_statistic(data_samples_test, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-r-Weights", mu=MU, one_sr_bin=ONE_SR_BIN)
     bdt_r_info["kappa_per_bin"] = per_bin_kappa(data_samples_test[:, 0], bdt_rs, current_bin_info["bins"])
 
+
+    # estimate mu from the train set ONLY (train + val, both SR and SB; test events excluded)
+    SB_rem = SB_set[~sb_test_mask]
+    data_samples_trainval = np.concatenate([SR_rem, SB_rem])
+    train_frac = 1 - test_frac
+    null_x0_mu = (true_B * train_frac, 0)
+    _, poisson_info_train = calc_test_statistic(data_samples_trainval, None, current_bin_info, null_x0_mu, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson-Train", mu=MU, one_sr_bin=ONE_SR_BIN)
+    estimated_lambdaB, estimated_lambdaS = poisson_info_train["alt_lambdaB"], poisson_info_train["alt_lambdaS"]
+    estimated_mu = estimated_lambdaS / (estimated_lambdaS + estimated_lambdaB)
+    
     # ########## Test: BDT ell-Weights ##########
     if estimated_mu > 1e-6:
         bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
@@ -400,8 +432,8 @@ def run_tests(
                 plt.yscale("log")
                 plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_ell_weights_hist_prenormalization.png")
                 plt.close()
-        bdt_ells = normalize_weight_by_sb_mean(bdt_ells, sb_mask)
-        bdt_ells = clip_weights(bdt_ells)
+        bdt_ells, _ = normalize_weight_by_sb_mean(bdt_ells, sb_mask)
+        # bdt_ells = clip_weights(bdt_ells)
         if debug:
             #histogram the bdt r, ell weights separately in the SB, SR
             plt.figure()
@@ -427,7 +459,7 @@ def run_tests(
         
         null_x0 = (true_B * test_frac * np.mean(bdt_ells), estimate_kappa(bdt_ells))
 
-        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples_test, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-ell-Weights", mu=MU)
+        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples_test, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="BDT-ell-Weights", mu=MU, one_sr_bin=ONE_SR_BIN)
         bdt_ell_info["kappa_per_bin"] = per_bin_kappa(data_samples_test[:, 0], bdt_ells, current_bin_info["bins"])
     else:
         if debug:
@@ -439,8 +471,21 @@ def run_tests(
 
 
 
-    out[TEST_NAMES[7]] = bdt_r_info
-    out[TEST_NAMES[8]] = bdt_ell_info
+    # E[w] and E[w^2] of the weights each test used, over the SR signal and SR background test events (y_test, sr_mask are in the row order of data_samples_test)
+    def weight_moments(weights):
+        sig = (y_test == 1) & sr_mask
+        bkg = (y_test == 0) & sr_mask
+        return {"sig_mean_w": float(np.mean(weights[sig])) if sig.any() else np.nan,
+                "sig_mean_w2": float(np.mean(weights[sig]**2)) if sig.any() else np.nan,
+                "bkg_mean_w": float(np.mean(weights[bkg])) if bkg.any() else np.nan,
+                "bkg_mean_w2": float(np.mean(weights[bkg]**2)) if bkg.any() else np.nan}
+
+    # the BDT-ell fallback to BDT-r used the r weights, so its moments are those
+    ell_weights_used = bdt_ells if np.any(bdt_ells > 0) else bdt_rs
+
+    # copies, since the fallback aliases bdt_ell_info to bdt_r_info
+    out[TEST_NAMES[7]] = {**bdt_r_info, **weight_moments(bdt_rs)}
+    out[TEST_NAMES[8]] = {**bdt_ell_info, **weight_moments(ell_weights_used)}
 
     # ########## FPR-scanned cut on the BDT score ##########
     for fpr in fpr_grid:
@@ -450,9 +495,14 @@ def run_tests(
         
         keep = bdt_rs > threshold
         null_x0 = (true_B * test_frac * np.mean(keep), 0)
-        fpr_t, fpr_info = calc_test_statistic(data_samples_test[keep], None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
+        fpr_t, fpr_info = calc_test_statistic(data_samples_test[keep], None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, one_sr_bin=ONE_SR_BIN)
 
         
+        # signal efficiency of the same cut, SR signal only (the SR is where the BDT is trained, and the template is SR background)
+        sig_sr = (y_test == 1) & sr_mask
+        fpr_info["eps_sig"] = float(np.mean(keep[sig_sr])) if sig_sr.any() else np.nan
+        fpr_info["n_sig_sr_test"] = int(sig_sr.sum())
+
         fpr_info["fpr_nominal"] = fpr
         fpr_info["fpr_realized"] = float(np.mean(template_rs > threshold))
         fpr_info["n_selected"] = int(keep.sum())
@@ -469,13 +519,14 @@ def run_single_toy(MU, TRIAL, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip
     seed = TRIAL + 1
     np.random.seed(seed)
     data_samples, std_scaler, mm_scaler = pull_total_data(MU, TRIAL, background)
-    return run_tests(data_samples, None, None, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, mode, oversample, TRIAL, seed=seed, debug=debug)
+    data_labels = pull_total_labels(MU, TRIAL, background)
+    return run_tests(data_samples, None, None, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, mode, oversample, TRIAL, seed=seed, debug=debug, test_frac=args.TEST_FRAC, data_labels=data_labels)
 
 
 import pickle
 
 def trial_path(trial):
-    return f"{pickles_dir}/trial_B{args.BACKGROUND}_MU{args.MU}_func{args.FIT_FUNC}_mode{args.MODE}_oversample{args.OVERSAMPLE}_nalpha{args.n_alphas}_{trial}.pkl"
+    return f"{pickles_dir}/trial_B{args.BACKGROUND}_MU{args.MU}_func{args.FIT_FUNC}_mode{args.MODE}_oversample{args.OVERSAMPLE}_nalpha{args.n_alphas}_testfrac{args.TEST_FRAC}_{trial}.pkl"
 
 
 # ============================================================
@@ -558,7 +609,7 @@ elif args.STAGE == "consolidate":
                 print(f"  alt seed [{_lbl}]: {_n}/{_n_total} ({100*_n/_n_total:.1f}%)")
 
         safe_test_name = test_name.replace("$", "").replace("\\", "").replace("{", "").replace("}", "")
-        string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_MU_{args.MU}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_nalpha_{args.n_alphas}_test_{safe_test_name}"
+        string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_MU_{args.MU}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_nalpha_{args.n_alphas}_testfrac{args.TEST_FRAC}_test_{safe_test_name}"
 
         # mass histogram
         fig, ax = newplot("full", use_tex=use_tex)
@@ -642,7 +693,7 @@ elif args.STAGE == "consolidate":
     # Save scan-format merged pickle (compatible with scan_plots.ipynb / summary_plots.ipynb)
     scan_data_dir = os.path.join("data", args.MODE, f"B{args.BACKGROUND}")
     os.makedirs(scan_data_dir, exist_ok=True)
-    stem = f"{args.MODE}_mu{args.MU}_kfixed_lam{n_lambdas}_kappa{args.n_alphas}"
+    stem = f"{args.MODE}_mu{args.MU}_kfixed_{args.FIT_FUNC}_bins{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}{SUFFIX}_kappa{args.n_alphas}_testfrac{args.TEST_FRAC}"
     merged_path = os.path.join(scan_data_dir, f"results_{stem}.pkl")
     payload = {
         "config": {

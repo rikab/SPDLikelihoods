@@ -134,6 +134,15 @@ def pull_total_data(MU, TRIAL, BACKGROUND):
     data = np.concatenate([data[:,-1].reshape(-1,1), data[:,0:-1]], axis=1)
     return data, std_scaler, mm_scaler
 
+# 1 for signal, 0 for background, in the row order of pull_total_data
+def pull_total_labels(MU, TRIAL, BACKGROUND):
+    tmp = configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]
+    PATH_TO_DATA = f"{tmp}/B_{BACKGROUND}/mu_{MU}/trial_{TRIAL}/"
+
+    # SB (bkg, sig) then SR (bkg, sig), as concatenated there
+    counts = [len(np.load(f"{PATH_TO_DATA}/{name}.npy", mmap_mode="r")) for name in ["bkg_samples_SB", "sig_samples_SB", "bkg_samples_SR", "sig_samples_SR"]]
+    return np.concatenate([np.full(n, flag) for n, flag in zip(counts, [0, 1, 0, 1])])
+
 def generate_IAD_data(MU, TRIAL, BACKGROUND, oversample, mode, std_scaler, mm_scaler):
 
     tmp = configs["PATH_TO_PSEUDOEXPERIMENTS_OUTPUT"]

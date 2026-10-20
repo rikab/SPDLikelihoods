@@ -1,6 +1,7 @@
 # Generic imports
 import os
 from sklearn.utils import shuffle
+from sklearn.metrics import roc_curve
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -323,23 +324,29 @@ def run_tests(
     sr_test_mask  = rng.random(n_SR)  < test_frac
     sb_test_mask  = rng.random(n_SB)  < test_frac
 
+    # same test draw for the S=0 template, drawn after the data masks so the data splits are unchanged
+    bkg_test_mask = rng.random(n_bkg) < test_frac
+
     SR_test  = SR_set[sr_test_mask]
     SR_rem   = SR_set[~sr_test_mask]
 
     SB_test  = SB_set[sb_test_mask]
+
+    bkg_test = bkg_samples[bkg_test_mask]
+    bkg_rem  = bkg_samples[~bkg_test_mask]
 
     # truth labels of the test events, in the row order of X_test
     y_test = np.concatenate([SR_lab[sr_test_mask], SB_lab[sb_test_mask]])
 
     # Train-val split is always 80-20 of the remaining (non-test) events
     sr_train_end  = int(len(SR_rem)  * 0.8)
-    bk_train_end  = int(n_bkg        * 0.8)
+    bk_train_end  = int(len(bkg_rem) * 0.8)
 
     SR_train  = SR_rem[:sr_train_end]
     SR_val    = SR_rem[sr_train_end:]
 
-    bkg_train = bkg_samples[:bk_train_end]
-    bkg_val   = bkg_samples[bk_train_end:]
+    bkg_train = bkg_rem[:bk_train_end]
+    bkg_val   = bkg_rem[bk_train_end:]
 
 
 
@@ -350,8 +357,8 @@ def run_tests(
     X_val   = np.concatenate([SR_val,   bkg_val])
     Y_val   = np.concatenate([np.ones(len(SR_val)),   np.zeros(len(bkg_val))  ]).reshape(-1, 1)
 
-    # raw BDT scores on the toy data and the held-out S=0 template, plus the weight grid when logging
-    bdt_out = bdt_scores(X_train[:, 1:], Y_train, X_val[:, 1:], Y_val, X_test[:, 1:], hyperparams_dict, X_template=bkg_samples[:, 1:], seed=seed)
+    # raw BDT scores on the toy data and the held-out S=0 template test split, plus the weight grid when logging
+    bdt_out = bdt_scores(X_train[:, 1:], Y_train, X_val[:, 1:], Y_val, X_test[:, 1:], hyperparams_dict, X_template=bkg_test[:, 1:], seed=seed)
 
     # scores to density ratios
     bdt_rs = score_to_ratio(bdt_out["scores"])
@@ -510,6 +517,11 @@ def run_tests(
         tmp = f"BDT-Cut-FPR{fpr:g}"
         out[tmp] = fpr_info
 
+    # ########## ROC of the BDT score on the labeled SR test events, for the max SIC in the notebook ##########
+    # SR only, since the BDT is trained there; thresholds live in the same normalized-ratio space as bdt_rs
+    fpr, tpr, thresholds = roc_curve(y_test[sr_mask], bdt_rs[sr_mask])
+    out["BDT-ROC"] = {"fpr": fpr, "tpr": tpr, "thresholds": thresholds}
+
     return out
 
 
@@ -575,6 +587,9 @@ elif args.STAGE == "consolidate":
     if n_ell_fallback > 0:
         print(f"Fixed {n_ell_fallback} trials where BDT-ell fell back to BDT-r → replaced with Poisson")
     print(f"Loaded {args.TRIAL_STOP - args.TRIAL_START} trials from {plots_dir}/")
+
+    # ROC curves are ragged across toys, so they stay a per-toy list outside consolidate_dicts
+    roc_list = results_dict.pop("BDT-ROC", None)
 
     results_dict_consolidated = {key: consolidate_dicts(results_dict[key]) for key in results_dict}
 
@@ -704,6 +719,7 @@ elif args.STAGE == "consolidate":
         },
         "results": results_dict_consolidated,
         "test_names": list(results_dict_consolidated.keys()),
+        "roc": roc_list,
     }
     with open(merged_path, "wb") as f:
         pickle.dump(payload, f)

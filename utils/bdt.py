@@ -186,7 +186,7 @@ def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, h
 
 
 
-def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1):
+def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_template=None, X_grid=None, X_sts=None, return_history=False, seed=1):
 
 
     alt_test_data_splits = {}
@@ -194,6 +194,8 @@ def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_templ
         alt_test_data_splits["template"] = X_template
     if X_grid is not None:
         alt_test_data_splits["grid"] = X_grid
+    if X_sts is not None:
+        alt_test_data_splits["sts"] = X_sts   # standard test set, scored only (never trained on)
 
 
     """
@@ -225,15 +227,12 @@ def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_templ
         if i_tree % 10 == 0:
             print("   Network number:", i_tree)
 
+        xgb_keys = ["n_estimators", "max_depth", "max_leaves", "grow_policy", "learning_rate",
+                    "min_split_loss", "max_delta_step", "subsample", "early_stopping_rounds",
+                    "sampling_method"]
+        xgb_params = {k: hyperparams_dict[k] for k in xgb_keys if k in hyperparams_dict}
         bst_i = xgb.XGBClassifier(
-                   n_estimators=hyperparams_dict["n_estimators"],
-                   max_depth=hyperparams_dict["max_depth"],
-                   learning_rate=hyperparams_dict["learning_rate"],
-                   min_split_loss=hyperparams_dict["min_split_loss"],
-                   max_delta_step=hyperparams_dict["max_delta_step"],
-                   subsample=hyperparams_dict["subsample"],
-                   early_stopping_rounds=hyperparams_dict["early_stopping_rounds"],
-                   sampling_method=hyperparams_dict["sampling_method"],
+                   **xgb_params,
                    tree_method="hist",
                    objective="binary:logistic",
                    random_state=seed * 1000 + i_tree,
@@ -264,6 +263,8 @@ def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_templ
         out["template_scores"] = alt_scores["template"]
     if X_grid is not None:
         out["grid_scores"] = alt_scores["grid"]
+    if X_sts is not None:
+        out["sts_scores"] = alt_scores["sts"]
     if return_history:
         out["histories"] = histories
 

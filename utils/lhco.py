@@ -19,7 +19,9 @@ def get_data_instantiations(
     oversample_values=[1],
     seed=42,
     fixed_bkg=False, # if True, use the entire set of bkg events
-    replace=False
+    replace=False,
+    S_pool_SR_full=None, # SR signal pool size before removing the standard test set; keeps the SB/SR signal ratio unchanged,
+    verbose=False
 ):
 
     """
@@ -56,6 +58,8 @@ def get_data_instantiations(
      
         
     S_instantiation_SR = np.random.poisson(S)
+    if verbose:
+        print(f"Instantiated {B_instantiation_SR} bkg events and {S_instantiation_SR} sig events in SR (target mu = {mu})")
     stats_dict["B_instantiation_SR"] = B_instantiation_SR
     stats_dict["S_instantiation_SR"] = S_instantiation_SR
    
@@ -63,9 +67,13 @@ def get_data_instantiations(
     stats_dict["actual_mu"] = S_instantiation_SR / (S_instantiation_SR + B_instantiation_SR)
 
     B_instantiation_SB = int((B_instantiation_SR / B_pool_SR) * B_pool_SB)
-    S_instantiation_SB = int((S_instantiation_SR / S_pool_SR) * S_pool_SB)
+    S_SR_ref = S_pool_SR if S_pool_SR_full is None else S_pool_SR_full
+    S_instantiation_SB = int((S_instantiation_SR / S_SR_ref) * S_pool_SB)
     stats_dict["B_instantiation_SB"] = B_instantiation_SB
     stats_dict["S_instantiation_SB"] = S_instantiation_SB
+
+    if verbose:
+        print(f"Instantiated {B_instantiation_SB} bkg events and {S_instantiation_SB} sig events in SB (target mu = {mu})")
 
     
     bkg_samples_SR_indices = np.random.choice(bkg_pool[SR_mask_bkg].shape[0], size=B_instantiation_SR, replace=replace)
@@ -142,6 +150,11 @@ def pull_total_labels(MU, TRIAL, BACKGROUND):
     # SB (bkg, sig) then SR (bkg, sig), as concatenated there
     counts = [len(np.load(f"{PATH_TO_DATA}/{name}.npy", mmap_mode="r")) for name in ["bkg_samples_SB", "sig_samples_SB", "bkg_samples_SR", "sig_samples_SR"]]
     return np.concatenate([np.full(n, flag) for n, flag in zip(counts, [0, 1, 0, 1])])
+
+def pull_standard_test_set():
+    """Standard test set (never trained/validated on): raw features in features_to_plot order (mass last), and labels (1 = signal, 0 = background)."""
+    sts = np.load(f"{configs['PATH_TO_STANDARD_TEST_SET']}/standard_test_set.npz")
+    return sts["features"], sts["labels"]
 
 def generate_IAD_data(MU, TRIAL, BACKGROUND, oversample, mode, std_scaler, mm_scaler):
 

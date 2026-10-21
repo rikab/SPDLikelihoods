@@ -14,7 +14,7 @@ import argparse
 from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold, curve_fit_m_inv
 
 from utils.bdt import bdt_scores, score_to_ratio
-from utils.lhco import pull_total_data, pull_total_labels, generate_IAD_data
+from utils.lhco import pull_total_data, pull_total_labels, generate_IAD_data, pull_standard_test_set
 
 from utils.stats import legendre_basis, poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, ATLAS_bkg_7, ATLAS_bkg_8, exp_poly_background, clip_weights
 
@@ -135,36 +135,34 @@ true_B = background / n_sr_bins
 
 # BDT parameters
 
-# Original hyperparameters
+#Original hyperparameters
+hyperparams_dict = {
+    "n_ensemble": 50,
+    "n_estimators": 200,
+    "learning_rate": 0.1,
+    "early_stopping_rounds": 10,
+       "max_leaves":31,
+      "grow_policy": "lossguide",
+}
+
 # hyperparams_dict = {
-#     "n_ensemble": 50,
-#     "n_estimators": 150,
+#     "n_ensemble": 100,
+#     "n_estimators": 100,
 #     "max_depth": 1,
 #     "learning_rate": 0.1,
-#     "subsample": 0.8,
-#     "early_stopping_rounds": 20,
-#     "min_split_loss": 5,
+#     "subsample": 0.7,
+#     "early_stopping_rounds": 10,
+#     "min_split_loss": 0,
 #     "max_delta_step": 0,
 #     "sampling_method": "uniform",
-#     "tree_method": "hist",
-#     #"sampling_method": "gradient_based"
-#     #"lambda": 5.0
 # }
-
-hyperparams_dict = {
-    "n_ensemble": 100,
-    "n_estimators": 100,
-    "max_depth": 1,
-    "learning_rate": 0.1,
-    "subsample": 0.7,
-    "early_stopping_rounds": 10,
-    "min_split_loss": 0,
-    "max_delta_step": 0,
-    "sampling_method": "uniform",
-}
 
 
 FPR_GRID = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 0.5]
+
+# standard test set (SR events, never trained on), only needed when running the BDTs
+if args.STAGE == "run":
+    sts_features, sts_labels = pull_standard_test_set()
 
 # Test names in the order run_single_toy fills them
 TEST_NAMES = ["Poisson",
@@ -338,9 +336,9 @@ def run_tests(
     # truth labels of the test events, in the row order of X_test
     y_test = np.concatenate([SR_lab[sr_test_mask], SB_lab[sb_test_mask]])
 
-    # Train-val split is always 80-20 of the remaining (non-test) events
-    sr_train_end  = int(len(SR_rem)  * 0.8)
-    bk_train_end  = int(len(bkg_rem) * 0.8)
+    # Train-val split is always 50-50 of the remaining (non-test) events
+    sr_train_end  = int(len(SR_rem)  * 0.5)
+    bk_train_end  = int(len(bkg_rem) * 0.5)
 
     SR_train  = SR_rem[:sr_train_end]
     SR_val    = SR_rem[sr_train_end:]
@@ -358,7 +356,9 @@ def run_tests(
     Y_val   = np.concatenate([np.ones(len(SR_val)),   np.zeros(len(bkg_val))  ]).reshape(-1, 1)
 
     # raw BDT scores on the toy data and the held-out S=0 template test split, plus the weight grid when logging
-    bdt_out = bdt_scores(X_train[:, 1:], Y_train, X_val[:, 1:], Y_val, X_test[:, 1:], hyperparams_dict, X_template=bkg_test[:, 1:], seed=seed)
+    # standard test set, scaled with this toy's feature scaler (mass, the last column, is not a BDT input)
+    X_sts = std_scaler.transform(sts_features[:, :-1])
+    bdt_out = bdt_scores(X_train[:, 1:], Y_train, X_val[:, 1:], Y_val, X_test[:, 1:], hyperparams_dict, X_template=bkg_test[:, 1:], X_sts=X_sts, seed=seed)
 
     # scores to density ratios
     bdt_rs = score_to_ratio(bdt_out["scores"])
@@ -517,9 +517,9 @@ def run_tests(
         tmp = f"BDT-Cut-FPR{fpr:g}"
         out[tmp] = fpr_info
 
-    # ########## ROC of the BDT score on the labeled SR test events, for the max SIC in the notebook ##########
-    # SR only, since the BDT is trained there; thresholds live in the same normalized-ratio space as bdt_rs
-    fpr, tpr, thresholds = roc_curve(y_test[sr_mask], bdt_rs[sr_mask])
+    # ########## ROC of the BDT score on the standard test set, for the max SIC in the notebook ##########
+    # STS events are all in the SR and were never trained/validated on; raw ensemble-mean BDT scores, so thresholds are in score space
+    fpr, tpr, thresholds = roc_curve(sts_labels, bdt_out["sts_scores"])
     out["BDT-ROC"] = {"fpr": fpr, "tpr": tpr, "thresholds": thresholds}
 
     return out

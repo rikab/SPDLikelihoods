@@ -139,17 +139,20 @@ def shard_checkpoint(mode, C, background, mu, shard):
     return os.path.join(shard_dir(mode, background), f"results_{stem(mode, mu, C, shard)}.ckpt")
 
 
-def shard_sidecar(mode, C, background, mu, shard):
+# BDT weights file of one shard
+def shard_bdt_weights(mode, C, background, mu, shard):
 
     return os.path.join(shard_dir(mode, background), f"bdt_weights_{stem(mode, mu, C, shard)}.npz")
 
 
+# merged results pickle
 def merged_pickle(mode, C, background, mu):
 
     return os.path.join(combo_dir(mode, background), f"results_{stem(mode, mu, C)}.pkl")
 
 
-def merged_sidecar(mode, C, background, mu):
+# merged BDT weights file
+def merged_bdt_weights(mode, C, background, mu):
 
     return os.path.join(bdt_dir(mode, background), f"bdt_weights_{stem(mode, mu, C)}.npz")
 

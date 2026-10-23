@@ -26,8 +26,8 @@ def merge_results(payloads):
     return merged, names
 
 
-# concatenate the per-toy BDT sidecars, keeping the shared grid
-def merge_sidecars(paths):
+# concatenate the shards' BDT weights files
+def merge_bdt_weights(paths):
 
     arrays = [np.load(p) for p in paths]
     out = {"grid": arrays[0]["grid"]}
@@ -69,11 +69,11 @@ def merge_config(mode, C, background, mu, force=False):
     with open(target, "wb") as f:
         pickle.dump({"results": merged, "config": config, "test_names": names}, f)
 
-    # sidecars follow the same rule: merge them only if every shard wrote one
-    side_paths = [sc.shard_sidecar(mode, C, background, mu, s) for s in range(sc.n_shards(mu))]
-    if all(os.path.exists(p) for p in side_paths):
+    # BDT weights, once every shard wrote its file
+    weight_paths = [sc.shard_bdt_weights(mode, C, background, mu, s) for s in range(sc.n_shards(mu))]
+    if all(os.path.exists(p) for p in weight_paths):
         os.makedirs(sc.bdt_dir(mode, background), exist_ok=True)
-        np.savez(sc.merged_sidecar(mode, C, background, mu), **merge_sidecars(side_paths))
+        np.savez(sc.merged_bdt_weights(mode, C, background, mu), **merge_bdt_weights(weight_paths))
 
     ntoys = len(merged[names[0]]["t"])
     return f"merged {len(payloads)} shards -> {ntoys} toys, {len(names)} tests"

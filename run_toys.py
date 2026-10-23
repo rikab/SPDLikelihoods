@@ -111,7 +111,7 @@ def main():
 
     # Output options
     parser.add_argument("--outdir", default="results", help="directory for the output pickle")
-    parser.add_argument("--bdt-dir", default=None, help="directory for the BDT weight sidecar (defaults to --outdir)")
+    parser.add_argument("--bdt-dir", default=None, help="directory for the BDT weights file (defaults to --outdir)")
     parser.add_argument("--checkpoint-every", type=int, default=100, help="toys between resume checkpoints")
 
     parser.add_argument("--shard", type=int, default=None, help="shard index, appended to the output filenames")

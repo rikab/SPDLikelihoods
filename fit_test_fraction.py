@@ -31,8 +31,8 @@ def background_density(mode, C, grid):
     return expon.pdf(grid)
 
 
-# weight sidecar of one fit job
-def sidecar_path(mode, C, background):
+# BDT weights file of one fit job
+def bdt_weights_path(mode, C, background):
 
     return os.path.join(FIT_ROOT, mode, f"B{background:g}", f"bdt_weights_{sc.stem(mode, 0.0, C)}.npz")
 
@@ -40,14 +40,15 @@ def sidecar_path(mode, C, background):
 # run the null toys of one (mode, C, B) unless they are already on disk
 def run_fit_job(job):
 
+    # skip jobs already on disk
     mode, C, background = job
-    if os.path.exists(sidecar_path(mode, C, background)):
+    if os.path.exists(bdt_weights_path(mode, C, background)):
         return job
 
     # same settings as the scan, default split, seeds clear of the scan's
     fpr_grid = ",".join(f"{f:g}" for f in sc.FPR_GRID)
     seed = sc.seed_for(mode, C, background, 0.0, 0) + 90000000
-    outdir = os.path.dirname(sidecar_path(mode, C, background))
+    outdir = os.path.dirname(bdt_weights_path(mode, C, background))
     command = f"python3 run_toys.py --mode {mode} --mu 0.0 --background {background:g} --C {C:g} --kmode {sc.KMODE} --ntoys {N_FIT_TOYS} --n-lambda {sc.N_LAMBDA} --n-kappa {sc.N_KAPPA} --n-bins {sc.N_BINS} --n-sr-bins {sc.N_SR_BINS} --rrm-noise {sc.RRM_NOISE!r} --fpr-grid {fpr_grid} --seed {seed} --outdir {outdir}"
     subprocess.run(command, shell=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1"))
     return job
@@ -56,7 +57,8 @@ def run_fit_job(job):
 # median over toys of E_B[w^2] / E_B[w]^2 - 1
 def weight_noise(mode, C, background):
 
-    with np.load(sidecar_path(mode, C, background)) as saved:
+    # grid and per-toy BDT weights
+    with np.load(bdt_weights_path(mode, C, background)) as saved:
         grid = saved["grid"].astype(float)
         r_hat = saved["r_hat"].astype(float)
     p_B = background_density(mode, C, grid)

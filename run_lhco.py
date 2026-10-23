@@ -105,7 +105,7 @@ MODE = args.MODE
 MU = args.MU
 background = args.BACKGROUND
 signal = float(MU) / (1 - float(MU)) * background
-
+TRAIN_VAL_SPLIT = 0.5
 
 # Fit settings
 
@@ -140,6 +140,7 @@ hyperparams_dict = {
     "n_ensemble": 50,
     "n_estimators": 200,
     "learning_rate": 0.1,
+    "max_depth": 0,  # no depth limit (xgboost's lossguide default is 6)
     "early_stopping_rounds": 10,
        "max_leaves":31,
       "grow_policy": "lossguide",
@@ -337,8 +338,8 @@ def run_tests(
     y_test = np.concatenate([SR_lab[sr_test_mask], SB_lab[sb_test_mask]])
 
     # Train-val split is always 50-50 of the remaining (non-test) events
-    sr_train_end  = int(len(SR_rem)  * 0.5)
-    bk_train_end  = int(len(bkg_rem) * 0.5)
+    sr_train_end  = int(len(SR_rem)  * TRAIN_VAL_SPLIT)
+    bk_train_end  = int(len(bkg_rem) * TRAIN_VAL_SPLIT)
 
     SR_train  = SR_rem[:sr_train_end]
     SR_val    = SR_rem[sr_train_end:]

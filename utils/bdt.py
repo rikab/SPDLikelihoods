@@ -1,6 +1,7 @@
 import numpy as np
 import xgboost as xgb
 import matplotlib.pyplot as plt
+from sklearn.model_selection import train_test_split
 
 
 
@@ -198,16 +199,12 @@ def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_templ
         alt_test_data_splits["sts"] = X_sts   # standard test set, scored only (never trained on)
 
 
-    """
-    SORT THE WEIGHTS OUT
-    """
+    # pool train + val; each ensemble member gets its own random stratified split of the pool
+    X_pool = np.concatenate([X_train, X_val])
+    Y_pool = np.concatenate([Y_train, Y_val])
+    val_frac = len(X_val) / len(X_pool)
 
-    class_weight = {0: 1, 1: sum(Y_train == 0)[0] / sum(Y_train == 1)[0]}
-    w_train = (class_weight[0] * (1.0 - Y_train) + class_weight[1] * Y_train).ravel()
-    w_val   = (class_weight[0] * (1.0 - Y_val)   + class_weight[1] * Y_val  ).ravel()
-
-    print(f"X train shape: {X_train.shape}, Y train shape: {Y_train.shape}, w train shape: {w_train.shape}.")
-    print(f"X val shape: {X_val.shape}, Y val shape: {Y_val.shape}, w val shape: {w_val.shape}.")
+    print(f"X pool shape: {X_pool.shape}, val fraction: {val_frac:.2f}.")
     print(f"X test shape: {X_test.shape}.")
 
     """
@@ -239,9 +236,14 @@ def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_templ
                    n_jobs=1,
                    eval_metric="logloss")
 
-        bst_i.fit(X_train, Y_train, sample_weight=w_train,
-                          eval_set=[(X_train, Y_train), (X_val, Y_val)],
-                          sample_weight_eval_set=[w_train, w_val],
+        X_tr, X_va, Y_tr, Y_va = train_test_split(X_pool, Y_pool, test_size=val_frac, stratify=Y_pool.ravel(), random_state=seed * 1000 + i_tree)
+        class_weight = {0: 1, 1: sum(Y_tr == 0)[0] / sum(Y_tr == 1)[0]}
+        w_tr = (class_weight[0] * (1.0 - Y_tr) + class_weight[1] * Y_tr).ravel()
+        w_va = (class_weight[0] * (1.0 - Y_va) + class_weight[1] * Y_va).ravel()
+
+        bst_i.fit(X_tr, Y_tr, sample_weight=w_tr,
+                          eval_set=[(X_tr, Y_tr), (X_va, Y_va)],
+                          sample_weight_eval_set=[w_tr, w_va],
                           verbose=False)
 
         results_f = bst_i.evals_result()

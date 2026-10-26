@@ -258,6 +258,44 @@ def split_train_val_test(samples, train_frac, test_frac):
     u = np.random.rand(len(samples))
     return samples[u < train_frac], samples[(u >= train_frac) & (u < 1 - test_frac)], samples[u >= 1 - test_frac]
 
+
+# Test: BDT ell-Weights
+def bdt_ell_test(bdt_rs, estimated_mu, sb_mask, data_samples_test, true_B, N_lambdas, N_kappas, kmode, fallback_info):
+
+    # BDT ell-weights
+    bdt_ells = np.zeros_like(bdt_rs)
+    if estimated_mu > 1e-3:
+        bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
+        bdt_ells = bdt_ells / sb_mean(bdt_ells, sb_mask)
+
+    # BDT-r fallback
+    if not np.any(bdt_ells > 0):
+        return bdt_ells, fallback_info
+
+    # test statistic
+    null_x0 = (true_B * hyperparams_dict["test_frac"] * np.mean(bdt_ells), estimate_kappa(bdt_ells))
+    return bdt_ells, calc_test_statistic(data_samples_test, bdt_ells, bin_info(), null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)[1]
+
+
+# Test: Poisson-Test and Poisson-Train+Val
+def split_poisson_tests(data_samples, test_index, true_B, N_lambdas, N_kappas, kmode):
+
+    # test split rows and fraction
+    test_mask = np.zeros(len(data_samples), dtype=bool)
+    test_mask[test_index] = True
+    test_frac = hyperparams_dict["test_frac"]
+
+    # Poisson test on each part
+    infos = {}
+    for name, mask, fraction in [("Poisson-Test", test_mask, test_frac), ("Poisson-Train+Val", ~test_mask, 1 - test_frac)]:
+        infos[name] = calc_test_statistic(data_samples[mask], None, bin_info(), (true_B * fraction, 0), N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)[1]
+    return infos
+
+
+# mu-hat of a Poisson test
+def poisson_mu(info):
+    return info["alt_lambdaS"] / (info["alt_lambdaS"] + info["alt_lambdaB"])
+
 # #########################
 # ########## RUN ##########
 # #########################
@@ -293,11 +331,13 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     sr_train_index, sr_val_index, sr_test_index = split_train_val_test(np.flatnonzero(sr_mask), train_frac, test_frac)
     sb_test_index = split_train_val_test(np.flatnonzero(~sr_mask), train_frac, test_frac)[2]
 
-    # every weighted test sees only the test split
+    # test split
     test_index = np.concatenate([sr_test_index, sb_test_index])
     data_samples_test = data_samples[test_index]
-    ells_test = ells[test_index]
-    rs_test = rs[test_index]
+    ells_test, rs_test = ells[test_index], rs[test_index]
+
+    # Test: Poisson-Test and Poisson-Train+Val
+    split_poisson_infos = split_poisson_tests(data_samples, test_index, true_B, N_lambdas, N_kappas, kmode)
 
     # ########## Test: \ell-Weights ##########
     null_x0 = (true_B * test_frac * np.mean(ells_test), estimate_kappa(ells_test))
@@ -324,7 +364,8 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
         
 
     
-    out = {TEST_NAMES[0]: poisson_info,
+    # non-BDT test results
+    out = {TEST_NAMES[0]: poisson_info, **split_poisson_infos,
         #    TEST_NAMES[1]: cut_info,
            TEST_NAMES[2]: ell_info,
            TEST_NAMES[3]: r_info,
@@ -386,19 +427,11 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     bdt_r_t, bdt_r_info = calc_test_statistic(data_samples_test, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
     # Test: BDT ell-Weights, same ReLU transform as PRL-Style on the BDT-learned r
-    if estimated_mu > 1e-3:
-        bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
-        bdt_ells = bdt_ells / sb_mean(bdt_ells, sb_mask)
-    else:
-        bdt_ells = np.zeros_like(bdt_rs)
+    bdt_ells, bdt_ell_info = bdt_ell_test(bdt_rs, estimated_mu, sb_mask, data_samples_test, true_B, N_lambdas, N_kappas, kmode, bdt_r_info)
 
-    # fall back to BDT-r when mu-hat is tiny or the ReLU clips every event (degenerate classifier)
-    if np.any(bdt_ells > 0):
-        null_x0 = (true_B * test_frac * np.mean(bdt_ells), estimate_kappa(bdt_ells))
-        bdt_ell_t, bdt_ell_info = calc_test_statistic(data_samples_test, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
-    else:
-        bdt_ell_t = bdt_r_t
-        bdt_ell_info = bdt_r_info
+    # Test: BDT ell-Weights, each Poisson mu-hat
+    for name, info in split_poisson_infos.items():
+        out[r"BDT-$\ell$-Weights (" + name + ")"] = bdt_ell_test(bdt_rs, poisson_mu(info), sb_mask, data_samples_test, true_B, N_lambdas, N_kappas, kmode, bdt_r_info)[1]
 
 
     out[TEST_NAMES[7]] = bdt_r_info

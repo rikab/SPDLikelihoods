@@ -96,7 +96,96 @@ def get_data_instantiations(
     return bkg_samples_SR, bkg_samples_SB, sig_samples_SR, sig_samples_SB, oversampled_IAD_dict, stats_dict
 
         
+def get_data_instantiations_proportion(
+    mu, 
+    dataset_frac, 
+    bkg_pool, 
+    extra_bkg_pool,
+    sig_pool, 
+    SR_LOW=3300, 
+    SR_HIGH=3700, 
+    SB_LOW=2900, 
+    SB_HIGH=4100,
+    oversample_values=[1],
+    seed=42,
+    fixed_bkg=False, # if True, use the entire set of bkg events
+    replace=False,
+    B_SR_orig=121352, # original number of bkg events in the SR; sets the mean signal S = mu * B / (1 - mu)
+    S_pool_SR_full=None, # SR signal pool size before removing the standard test set; keeps the SB/SR signal ratio unchanged
+    verbose=False
+):
 
+    """
+    Like get_data_instantiations, but events are drawn at random from the whole
+    SB + SR mass window (not SR and SB separately), then split into SR / SB by mjj.
+
+    mu = S / (S + B) in the SR, with B = B_SR_orig and S the mean number of SR signal events.
+    Bkg: a fraction dataset_frac of the window pool is drawn (Poisson fluctuated unless fixed_bkg).
+    Sig: the total drawn from the window is Poisson with mean S + S * S_pool_SB / S_pool_SR_full,
+    i.e. the same expected SR and SB counts as get_data_instantiations, so the original SB/SR
+    ratio is kept even though the standard test set was withheld from sig_pool.
+    """
+
+    stats_dict = {}
+
+    window_mask_bkg = (bkg_pool["mjj"] >= SB_LOW) & (bkg_pool["mjj"] <= SB_HIGH)
+    window_mask_sig = (sig_pool["mjj"] >= SB_LOW) & (sig_pool["mjj"] <= SB_HIGH)
+    SR_mask_extra_bkg = (extra_bkg_pool["mjj"] >= SR_LOW) & (extra_bkg_pool["mjj"] <= SR_HIGH)
+
+    bkg_window = bkg_pool[window_mask_bkg]
+    sig_window = sig_pool[window_mask_sig]
+    S_pool_SR = ((sig_window["mjj"] > SR_LOW) & (sig_window["mjj"] < SR_HIGH)).sum()
+
+    np.random.seed(seed)
+
+    # background: whole window
+    B_total_mean = dataset_frac * bkg_window.shape[0]
+    B_total = int(B_total_mean) if fixed_bkg else np.random.poisson(B_total_mean)
+
+    def in_SR(df):
+        return ((df["mjj"] > SR_LOW) & (df["mjj"] < SR_HIGH)).values
+
+    # signal: S is the mean SR count. The mean SB count is S * S_pool_SB / S_SR_ref (as in
+    # get_data_instantiations), which keeps the original SB/SR ratio despite the withheld test set.
+    # Draw the total jointly, then pick events with per-event weights (SR: 1/S_pool_SR, SB: 1/S_SR_ref)
+    # so the expected SR / SB counts are exactly those.
+    S = mu * dataset_frac * B_SR_orig / (1.0 - mu)
+    S_SR_ref = S_pool_SR if S_pool_SR_full is None else S_pool_SR_full
+    S_pool_SB = sig_window.shape[0] - S_pool_SR
+    S_total = np.random.poisson(S + S * S_pool_SB / S_SR_ref)
+
+    sig_weights = np.where(in_SR(sig_window), 1.0 / S_pool_SR, 1.0 / S_SR_ref)
+    sig_weights /= sig_weights.sum()
+
+    bkg_samples = bkg_window.iloc[np.random.choice(bkg_window.shape[0], size=B_total, replace=replace)]
+    sig_samples = sig_window.iloc[np.random.choice(sig_window.shape[0], size=S_total, replace=replace, p=sig_weights)]
+
+    bkg_samples_SR, bkg_samples_SB = bkg_samples[in_SR(bkg_samples)], bkg_samples[~in_SR(bkg_samples)]
+    sig_samples_SR, sig_samples_SB = sig_samples[in_SR(sig_samples)], sig_samples[~in_SR(sig_samples)]
+
+    B_instantiation_SR, B_instantiation_SB = bkg_samples_SR.shape[0], bkg_samples_SB.shape[0]
+    S_instantiation_SR, S_instantiation_SB = sig_samples_SR.shape[0], sig_samples_SB.shape[0]
+
+    stats_dict["B_instantiation_SR"] = B_instantiation_SR
+    stats_dict["S_instantiation_SR"] = S_instantiation_SR
+    stats_dict["B_instantiation_SB"] = B_instantiation_SB
+    stats_dict["S_instantiation_SB"] = S_instantiation_SB
+    stats_dict["actual_mu"] = S_instantiation_SR / (S_instantiation_SR + B_instantiation_SR)
+
+    if verbose:
+        print(f"Instantiated {B_instantiation_SR} bkg events and {S_instantiation_SR} sig events in SR (target mu = {mu})")
+        print(f"Instantiated {B_instantiation_SB} bkg events and {S_instantiation_SB} sig events in SB")
+
+    oversampled_IAD_dict = {}
+
+    for o in oversample_values:
+        extra_bkg_samples_SR_indices = np.random.choice(extra_bkg_pool[SR_mask_extra_bkg].shape[0], size=o*B_instantiation_SR, replace=replace)
+        extra_bkg_samples_SR = extra_bkg_pool.loc[SR_mask_extra_bkg].iloc[extra_bkg_samples_SR_indices]
+        oversampled_IAD_dict[o] = extra_bkg_samples_SR
+
+    return bkg_samples_SR, bkg_samples_SB, sig_samples_SR, sig_samples_SB, oversampled_IAD_dict, stats_dict
+
+        
 
 
 def pull_SR_data(MU, TRIAL, BACKGROUND):

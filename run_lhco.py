@@ -26,7 +26,9 @@ parser.add_argument("--OVERSAMPLE", type=int, default=1)
 parser.add_argument("--TRIAL_START", type=int, default=0)
 parser.add_argument("--TRIAL_STOP", type=int, default=1000)
 
-parser.add_argument("--BACKGROUND", type=int, default=121352)#121352)
+parser.add_argument("--BACKGROUND", type=int, default=121352)#121352) # original number of SR bkg events
+parser.add_argument("--DATASET_FRAC", type=float, default=1.0) # expected SR bkg = BACKGROUND * DATASET_FRAC
+parser.add_argument("--B_TAG", type=str, default=None) # label for the B_{...} data folder / output names, e.g. 0p1x; defaults to BACKGROUND
 parser.add_argument("--MU", type=str, default="0")
 parser.add_argument("--FIT_FUNC", type=str, default="poly_background_11")
 parser.add_argument("--NUM_BINS_TOTAL", type=int, default=225)
@@ -103,7 +105,8 @@ else:
 OVERSAMPLE = args.OVERSAMPLE
 MODE = args.MODE
 MU = args.MU
-background = args.BACKGROUND
+background_tag = args.B_TAG if args.B_TAG is not None else args.BACKGROUND # used only to locate data / name outputs
+background = args.BACKGROUND * args.DATASET_FRAC # expected number of SR bkg events
 signal = float(MU) / (1 - float(MU)) * background
 TRAIN_VAL_SPLIT = 0.5
 
@@ -126,7 +129,7 @@ def bin_info():
 
     return {'n_bins': n_bins, 'n_sr_bins': n_sr_bins, 'bins': bins, 'bin_centers': bin_centers, 'middle_bin_indices': middle_bin_indices, 'middle_bin_centers': middle_bin_centers, 'middle_bin_edges': middle_bin_edges}
 
-data_samples, _, _ = pull_total_data(MU, 0, background)
+data_samples, _, _ = pull_total_data(MU, 0, background_tag)
 
 
 # IMPORTANT: lambda is divided by the bins
@@ -294,7 +297,7 @@ def run_tests(
 
     # TRAIN THE BDTS
     # "IAD" datasets: SR data vs an oversampled S=0 template, train and val
-    _, bkg_samples = generate_IAD_data(MU, TRIAL, background, oversample, mode, std_scaler, mm_scaler)
+    _, bkg_samples = generate_IAD_data(MU, TRIAL, background_tag, oversample, mode, std_scaler, mm_scaler)
  
 
     # now we need to split into train-test-val
@@ -532,15 +535,15 @@ def run_single_toy(MU, TRIAL, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip
 
     seed = TRIAL + 1
     np.random.seed(seed)
-    data_samples, std_scaler, mm_scaler = pull_total_data(MU, TRIAL, background)
-    data_labels = pull_total_labels(MU, TRIAL, background)
+    data_samples, std_scaler, mm_scaler = pull_total_data(MU, TRIAL, background_tag)
+    data_labels = pull_total_labels(MU, TRIAL, background_tag)
     return run_tests(data_samples, None, None, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, mode, oversample, TRIAL, seed=seed, debug=debug, test_frac=args.TEST_FRAC, data_labels=data_labels)
 
 
 import pickle
 
 def trial_path(trial):
-    return f"{pickles_dir}/trial_B{args.BACKGROUND}_MU{args.MU}_func{args.FIT_FUNC}_mode{args.MODE}_oversample{args.OVERSAMPLE}_nalpha{args.n_alphas}_testfrac{args.TEST_FRAC}_{trial}.pkl"
+    return f"{pickles_dir}/trial_B{background_tag}_MU{args.MU}_func{args.FIT_FUNC}_mode{args.MODE}_oversample{args.OVERSAMPLE}_nalpha{args.n_alphas}_testfrac{args.TEST_FRAC}_{trial}.pkl"
 
 
 # ============================================================
@@ -626,7 +629,7 @@ elif args.STAGE == "consolidate":
                 print(f"  alt seed [{_lbl}]: {_n}/{_n_total} ({100*_n/_n_total:.1f}%)")
 
         safe_test_name = test_name.replace("$", "").replace("\\", "").replace("{", "").replace("}", "")
-        string = f"n_trials_{N_TRIALS}_B_{args.BACKGROUND}_MU_{args.MU}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_nalpha_{args.n_alphas}_testfrac{args.TEST_FRAC}_test_{safe_test_name}"
+        string = f"n_trials_{N_TRIALS}_B_{background_tag}_MU_{args.MU}_func_str_{args.FIT_FUNC}_mode_{args.MODE}_oversample_{args.OVERSAMPLE}_nalpha_{args.n_alphas}_testfrac{args.TEST_FRAC}_test_{safe_test_name}"
 
         # mass histogram
         fig, ax = newplot("full", use_tex=use_tex)
@@ -708,7 +711,7 @@ elif args.STAGE == "consolidate":
         np.savetxt(f"{plots_dir}/{string}_trials.txt", trial_ts, fmt=["% d", "%.8e"], header="n_trial t")
 
     # Save scan-format merged pickle (compatible with scan_plots.ipynb / summary_plots.ipynb)
-    scan_data_dir = os.path.join("data", args.MODE, f"B{args.BACKGROUND}")
+    scan_data_dir = os.path.join("data", args.MODE, f"B{background_tag}")
     os.makedirs(scan_data_dir, exist_ok=True)
     stem = f"{args.MODE}_mu{args.MU}_kfixed_{args.FIT_FUNC}_bins{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}{SUFFIX}_kappa{args.n_alphas}_testfrac{args.TEST_FRAC}"
     merged_path = os.path.join(scan_data_dir, f"results_{stem}.pkl")

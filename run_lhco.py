@@ -416,6 +416,7 @@ def run_tests(
     data_samples_trainval = np.concatenate([SR_rem, SB_rem])
     train_frac = 1 - test_frac
     null_x0_mu = (true_B * train_frac, 0)
+
     _, poisson_info_train = calc_test_statistic(data_samples_trainval, None, current_bin_info, null_x0_mu, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson-Train", mu=MU, one_sr_bin=ONE_SR_BIN)
     estimated_lambdaB, estimated_lambdaS = poisson_info_train["alt_lambdaB"], poisson_info_train["alt_lambdaS"]
     estimated_mu = estimated_lambdaS / (estimated_lambdaS + estimated_lambdaB)

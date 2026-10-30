@@ -426,8 +426,8 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     null_x0 = (true_B * test_frac * np.mean(bdt_rs), estimate_kappa(bdt_rs))
     bdt_r_t, bdt_r_info = calc_test_statistic(data_samples_test, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
-    # Test: BDT ell-Weights, same ReLU transform as PRL-Style on the BDT-learned r
-    bdt_ells, bdt_ell_info = bdt_ell_test(bdt_rs, estimated_mu, sb_mask, data_samples_test, true_B, N_lambdas, N_kappas, kmode, bdt_r_info)
+    # Test: BDT ell-Weights
+    bdt_ells, bdt_ell_info = bdt_ell_test(bdt_rs, poisson_mu(split_poisson_infos["Poisson-Train+Val"]), sb_mask, data_samples_test, true_B, N_lambdas, N_kappas, kmode, bdt_r_info)
 
     # Test: BDT ell-Weights, each Poisson mu-hat
     for name, info in split_poisson_infos.items():
@@ -439,7 +439,7 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
 
     # ########## Test: NP-BDT-ell ##########
     np_bdt_ell_t, np_bdt_ell_info = calc_np_test_statistic(data_samples_test, bdt_ells, current_bin_info, true_B * test_frac * current_bin_info['n_sr_bins'])
-    np_bdt_ell_info["estimated_mu"] = estimated_mu
+    np_bdt_ell_info["estimated_mu"] = poisson_mu(split_poisson_infos["Poisson-Train+Val"])
     out[TEST_NAMES[10]] = np_bdt_ell_info
 
     # FPR-scanned cut on the BDT score, thresholds from the S=0 template

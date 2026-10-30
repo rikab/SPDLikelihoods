@@ -495,9 +495,22 @@ def run_tests(
     # the BDT-ell fallback to BDT-r used the r weights, so its moments are those
     ell_weights_used = bdt_ells if np.any(bdt_ells > 0) else bdt_rs
 
+    # the same moments on the standard test set (labels 1 = signal, every event in the SR), for the weight SIC = E_sig[w] / sqrt(E_bkg[w^2])
+    def sts_weight_moments(weights):
+        sig = sts_labels == 1
+        bkg = sts_labels == 0
+        return {"sts_sig_mean_w": float(np.mean(weights[sig])) if sig.any() else np.nan,
+                "sts_sig_mean_w2": float(np.mean(weights[sig]**2)) if sig.any() else np.nan,
+                "sts_bkg_mean_w": float(np.mean(weights[bkg])) if bkg.any() else np.nan,
+                "sts_bkg_mean_w2": float(np.mean(weights[bkg]**2)) if bkg.any() else np.nan}
+
+    # STS scores through the same score -> ratio -> SB-mean map as bdt_rs; the ell weights skip their own SB-mean rescale, which cancels in the SIC
+    sts_rs = score_to_ratio(bdt_out["sts_scores"]) / sb_mean
+    sts_ells = ReLU(sts_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9) if np.any(bdt_ells > 0) else sts_rs
+
     # copies, since the fallback aliases bdt_ell_info to bdt_r_info
-    out[TEST_NAMES[7]] = {**bdt_r_info, **weight_moments(bdt_rs)}
-    out[TEST_NAMES[8]] = {**bdt_ell_info, **weight_moments(ell_weights_used)}
+    out[TEST_NAMES[7]] = {**bdt_r_info, **weight_moments(bdt_rs), **sts_weight_moments(sts_rs)}
+    out[TEST_NAMES[8]] = {**bdt_ell_info, **weight_moments(ell_weights_used), **sts_weight_moments(sts_ells)}
 
     # ########## FPR-scanned cut on the BDT score ##########
     for fpr in fpr_grid:

@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
 #SBATCH --time=12:00:00
-#SBATCH --array=33-35
+#SBATCH --array=0-11
 #SBATCH --mail-type=ALL
 #SBATCH --mail-user=rmastand@rcc.uchicago.edu  # Where to send email
 
@@ -66,62 +66,25 @@ conda activate /project/rmastand/envs/poisson_likelihoods_env/
 
 
 
-commands=(
+RUN="python run_lhco.py --OVERSAMPLE 2 --BACKGROUND 121352 --FIT_FUNC poly_background_7"
+commands=()
 
+# signal scan at 1x, every mu at every test frac (indices 0-39)
+for mu in 0.001 0.002 0.003 0.004 0.006 0.01 0.025 0.05 0.075 0.1; do
+  for tf in 0.5 0.7 0.9 0.0001; do
+    commands+=("$RUN --TRIAL_START 0 --TRIAL_STOP 10 --DATASET_FRAC 1 --B_TAG 1x --MU $mu --TEST_FRAC $tf")
+  done
+done
 
+# null at 0p1x, 100 toys per job (indices 40-59)
+#for tf in 0.5 0.7 0.9 0.0001; do
+for tf in 0.7 0.9 0.0001; do
+  for start in $(seq 0 100 900); do
+    commands+=("$RUN --TRIAL_START $start --TRIAL_STOP $((start + 100)) --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --TEST_FRAC $tf")
+  done
+done
 
+# 70 total
 
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG B_1x --MU 0.001 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG B_1x --MU 0.001 --FIT_FUNC poly_background_7 --TEST_FRAC 0.0001 "
-
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.002 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.002 --FIT_FUNC poly_background_7 --TEST_FRAC 0.0001 "
-
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.003 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.003 --FIT_FUNC poly_background_7 --TEST_FRAC 0.0001 "
-
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.004 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.004 --FIT_FUNC poly_background_7 --TEST_FRAC 0.0001 "
-
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.006 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.006 --FIT_FUNC poly_background_7 --TEST_FRAC 0.0001 "
-
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.01 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.01 --FIT_FUNC poly_background_7 --TEST_FRAC 0.0001 "
-
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.1 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 10 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 1 --B_TAG 1x --MU 0.1 --FIT_FUNC poly_background_7 --TEST_FRAC 0.0001 "
-
-
-
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 100 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 100 --TRIAL_STOP 200 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 200 --TRIAL_STOP 300 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 300 --TRIAL_STOP 400 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 400 --TRIAL_STOP 500 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 500 --TRIAL_STOP 600 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-"python run_lhco.py --TRIAL_START 600 --TRIAL_STOP 700 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5"
-"python run_lhco.py --TRIAL_START 700 --TRIAL_STOP 800 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5"
-"python run_lhco.py --TRIAL_START 800 --TRIAL_STOP 900 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5"
-"python run_lhco.py --TRIAL_START 900 --TRIAL_STOP 1000 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.5 "
-
-
-"python run_lhco.py --TRIAL_START 0 --TRIAL_STOP 100 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001 "
-"python run_lhco.py --TRIAL_START 100 --TRIAL_STOP 200 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001 "
-"python run_lhco.py --TRIAL_START 200 --TRIAL_STOP 300 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001 "
-"python run_lhco.py --TRIAL_START 300 --TRIAL_STOP 400 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001 "
-"python run_lhco.py --TRIAL_START 400 --TRIAL_STOP 500 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001 "
-"python run_lhco.py --TRIAL_START 500 --TRIAL_STOP 600 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001 "
-"python run_lhco.py --TRIAL_START 600 --TRIAL_STOP 700 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001"
-"python run_lhco.py --TRIAL_START 700 --TRIAL_STOP 800 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001"
-"python run_lhco.py --TRIAL_START 800 --TRIAL_STOP 900 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001"
-"python run_lhco.py --TRIAL_START 900 --TRIAL_STOP 1000 --OVERSAMPLE 2 --BACKGROUND 121352 --DATASET_FRAC 0.1 --B_TAG 0p1x --MU 0 --FIT_FUNC poly_background_7 --TEST_FRAC 0.001 "
-
-
-# 33
-
-
-  )
 
 exec ${commands[$SLURM_ARRAY_TASK_ID]}
-

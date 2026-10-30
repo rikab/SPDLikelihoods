@@ -181,12 +181,13 @@ TEST_NAMES = ["Poisson",
 ]
 
 
-def normalize_weight_by_sb_mean(weights, sb_mask):
+def template_mean_scale(template_weights):
 
-    sb_mean = np.mean(weights[sb_mask])
-    if np.isfinite(sb_mean) and np.abs(sb_mean) > 1e-12:
-        return weights / sb_mean, sb_mean
-    return weights, 1.0
+    # the SB can be signal contaminated, so normalize by the mean weight of the S=0 background template instead
+    scale = np.mean(template_weights)
+    if np.isfinite(scale) and np.abs(scale) > 1e-12:
+        return scale
+    return 1.0
 
 
 # Run all the tests on one dataset
@@ -383,7 +384,11 @@ def run_tests(
         plt.legend()
         plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_r_weights_hist_prenormalization.png")
         plt.close()
-    bdt_rs, sb_mean = normalize_weight_by_sb_mean(bdt_rs, sb_mask)
+    # template (S=0 background) r weights, the mean of which sets the r normalization
+    template_rs = score_to_ratio(bdt_out["template_scores"])
+    r_scale = template_mean_scale(template_rs)
+    bdt_rs = bdt_rs / r_scale
+    template_rs = template_rs / r_scale
     # bdt_rs, clip_cutoff, clip_scale = clip_weights(bdt_rs, return_params=True)
     if debug:
         #histogram the bdt r, ell weights separately in the SB, SR
@@ -400,10 +405,8 @@ def run_tests(
 
     
     
-    # the S=0 template goes through the same SB-mean normalization (clipping is off) as bdt_rs, so the FPR threshold lives in the space it is applied in
-    template_rs = score_to_ratio(bdt_out["template_scores"])
-    template_rs = template_rs / sb_mean
-    # template_rs = np.minimum(template_rs / sb_mean, clip_cutoff) * clip_scale
+    # template_rs went through the same normalization as bdt_rs above (clipping is off), so the FPR threshold lives in the space it is applied in
+    # template_rs = np.minimum(template_rs / r_scale, clip_cutoff) * clip_scale
 
 
 
@@ -444,7 +447,10 @@ def run_tests(
                 plt.yscale("log")
                 plt.savefig(f"trial_{TRIAL}_MU{MU}_bdt_ell_weights_hist_prenormalization.png")
                 plt.close()
-        bdt_ells, _ = normalize_weight_by_sb_mean(bdt_ells, sb_mask)
+        # same ReLU map on the template r weights, whose mean sets the ell normalization
+        template_ells = ReLU(template_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
+        ell_scale = template_mean_scale(template_ells)
+        bdt_ells = bdt_ells / ell_scale
         # bdt_ells = clip_weights(bdt_ells)
         if debug:
             #histogram the bdt r, ell weights separately in the SB, SR
@@ -504,9 +510,9 @@ def run_tests(
                 "sts_bkg_mean_w": float(np.mean(weights[bkg])) if bkg.any() else np.nan,
                 "sts_bkg_mean_w2": float(np.mean(weights[bkg]**2)) if bkg.any() else np.nan}
 
-    # STS scores through the same score -> ratio -> SB-mean map as bdt_rs; the ell weights skip their own SB-mean rescale, which cancels in the SIC
-    sts_rs = score_to_ratio(bdt_out["sts_scores"]) / sb_mean
-    sts_ells = ReLU(sts_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9) if np.any(bdt_ells > 0) else sts_rs
+    # STS scores through the same score -> ratio -> template-mean maps as bdt_rs and bdt_ells
+    sts_rs = score_to_ratio(bdt_out["sts_scores"]) / r_scale
+    sts_ells = ReLU(sts_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9) / ell_scale if np.any(bdt_ells > 0) else sts_rs
 
     # copies, since the fallback aliases bdt_ell_info to bdt_r_info
     out[TEST_NAMES[7]] = {**bdt_r_info, **weight_moments(bdt_rs), **sts_weight_moments(sts_rs)}

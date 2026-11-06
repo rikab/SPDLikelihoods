@@ -2,10 +2,10 @@
 *.out
 *.err
 /data*/
-__pycache__/*
-.ipynb_checkpoints/*
+__pycache__/
+.ipynb_checkpoints/
 .vscode/*
 *.pdf
 *.pyc
-*.pdf
 .notebook_backups/
+*.tar.gz

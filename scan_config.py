@@ -9,11 +9,11 @@ MODES = ["gaussian", "bump", "rayleigh",]
 # separation C values per mode, veryhighC last so the existing seeds keep their index
 MODE_CS = {"gaussian": [2.0, 1.0, 2.2], "bump": [3.0, 2.0, 4.0], "rayleigh": [1.2, 1.4, 1.41]}
 
-# C values that get scanned, highC and veryhighC; lowC stays in MODE_CS for the seed index
-SCAN_CS = {"gaussian": [2.0, 2.2], "bump": [3.0, 4.0], "rayleigh": [1.4, 1.41]}
+# C values that get scanned, veryhighC only; the others stay in MODE_CS for the seed index
+SCAN_CS = {"gaussian": [2.2], "bump": [4.0], "rayleigh": [1.41]}
 
 # added to every seed, change per run
-SEED_OFFSET = 730000003
+SEED_OFFSET = 760000000
 
 # SR background totals
 BACKGROUNDS = [10.0, 100.0, 1000.0, 10000.0]
@@ -21,9 +21,9 @@ BACKGROUNDS = [10.0, 100.0, 1000.0, 10000.0]
 # signal fraction mu = S/(S+B)
 MUS = [0.0] + [float(m) for m in np.logspace(-3, -1 / 3, 9)] 
 
-# toys, first pass of the highC and veryhighC runs
-NTOYS_NULL = 1000
-NTOYS_SIGNAL = 200
+# toys, production run
+NTOYS_NULL = 5000
+NTOYS_SIGNAL = 500
 
 # fit and bin settings
 KMODE = "fixed"

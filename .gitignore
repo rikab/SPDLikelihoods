@@ -9,3 +9,4 @@ __pycache__/
 *.pyc
 .notebook_backups/
 *.tar.gz
+plot_notebooks/rho_check.ipynb

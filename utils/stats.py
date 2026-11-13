@@ -43,7 +43,6 @@ def clip_weights(weights, gamma_ratio=1.1, return_params=False):
 
     print("clipped ratio: ", w3 * w1 / w2**2)
 
-    # the map min(w, cutoff) * scale, so other weights (the template) can be sent through it
     if return_params:
         return clipped, cutoff, scale
 
@@ -96,6 +95,11 @@ def legendre_basis(n, x):
 def poly_background(coeffs, x):
 
     return legendre_basis(len(coeffs), x) @ np.asarray(coeffs)
+
+
+# poly_background in curve_fit's (x, *coeffs) form
+def poly_background_pre_fit(x, *coeffs):
+    return poly_background(list(coeffs), x)
 
 
 # SB_LOW = 2606.6666666666665
@@ -164,14 +168,11 @@ def exp_poly_background(coeffs, x):
 
 
 def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices, N_lambda=5):
-    SB_WIDTH = SB_HIGH - SB_LOW
-    xx = (SB_LOW + SB_WIDTH * (bin_centers + 1) / 2) / 13000.
 
     sb_mask = np.ones(len(bin_centers), dtype=bool)
     sb_mask[middle_bin_indices] = False
     sb_mask &= counts > 0
 
-    xx_m = xx[sb_mask]
     counts_m = counts[sb_mask]
 
     if lambda_fn == ATLAS_bkg:
@@ -233,6 +234,21 @@ def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices, N_l
 # #############################################
 
 
+# merge the SR bins into one bin
+def collapse_sr(lambdas, kappas, counts, middle_bin_indices):
+
+    # SR rate and rate-weighted kappa
+    sr_lambdas = lambdas[middle_bin_indices]
+    sr_kappas = kappas[middle_bin_indices]
+    sr_lambda = np.sum(sr_lambdas)
+    sr_kappa = np.sum(sr_lambdas * sr_kappas) / sr_lambda if sr_lambda > 0 else np.mean(sr_kappas)
+
+    # sideband bins followed by the merged SR bin
+    sideband_mask = np.ones(len(lambdas), dtype=bool)
+    sideband_mask[middle_bin_indices] = False
+    return np.append(lambdas[sideband_mask], sr_lambda), np.append(kappas[sideband_mask], sr_kappa), np.append(counts[sideband_mask], np.sum(counts[middle_bin_indices]))
+
+
 # Alternate hypothesis, lambda_fn(params, x) gives lambda_B at the bin centers
 def alt_fit_likelihood(params, weighted_data_counts, weights=None, lambda_fn=poly_background, n_lam=1, N_kappa=0, bin_info=None):
 
@@ -262,16 +278,7 @@ def alt_fit_likelihood(params, weighted_data_counts, weights=None, lambda_fn=pol
 
     # collapse the SR into one bin, kappa is the rate-weighted mean
     if bin_info.get('one_sr_bin', False):
-        sr_lambdas = lambdas[middle_bin_indices]
-        sr_kappas = kappas[middle_bin_indices]
-        sr_lambda = np.sum(sr_lambdas)
-        sr_kappa = np.sum(sr_lambdas * sr_kappas) / sr_lambda if sr_lambda > 0 else np.mean(sr_kappas)
-        sr_count = np.sum(weighted_data_counts[middle_bin_indices])
-        sideband_mask = np.ones(len(lambdas), dtype=bool)
-        sideband_mask[middle_bin_indices] = False
-        lambdas = np.append(lambdas[sideband_mask], sr_lambda)
-        kappas = np.append(kappas[sideband_mask], sr_kappa)
-        weighted_data_counts = np.append(weighted_data_counts[sideband_mask], sr_count)
+        lambdas, kappas, weighted_data_counts = collapse_sr(lambdas, kappas, weighted_data_counts, middle_bin_indices)
 
     L = binned_likelihood(weighted_data_counts, lambdas, kappas)
     return -2 * L
@@ -307,7 +314,9 @@ def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, lam
 
 REPEAT_FITS = True
 prefit_iter = 100000
-max_inf_attempts = 10
+
+
+
 
 
 # minimizer settings per method
@@ -320,37 +329,66 @@ def minimizer_options(method):
     return {"xatol": 1e-6, "fatol": 1e-3, "maxiter": 10000}
 
 
-# fit has a finite -2L
+# fit with a finite -2L
 def null_ok(r):
     return not (np.isinf(r.fun) or np.isnan(r.fun))
 
 
-# the null and alt inf-retry loops of calc_test_statistic, moved here unchanged
-def minimize_until_finite(fun, seed, args, method, opts, kw, perturbation, max_attempts, fit_rng, verbose, label):
+# index of the lowest finite -2L
+def best_index(results, positive_only):
+
+    valid = [i for i, r in enumerate(results) if null_ok(r) and (r.fun > 0 or not positive_only)]
+    return min(valid or range(len(results)), key=lambda i: results[i].fun)
+
+
+# positivity constraint on the lambda and kappa polynomials
+def positivity_constraint(A_lambda, A_kappa, n_lam, n_alp, n_extra):
+
+    # lambda rows then kappa rows with zero columns for the trailing parameters
+    C_lambda = np.hstack([A_lambda, np.zeros((len(A_lambda), n_alp + n_extra))])
+    C_kappa = np.hstack([np.zeros((len(A_kappa), n_lam)), A_kappa, np.zeros((len(A_kappa), n_extra))])
+    return LinearConstraint(np.vstack([C_lambda, C_kappa]), lb=0, ub=np.inf)
+
+
+# one minimize call and whether its -2L is finite
+def minimize_once(fun, seed, args, method, opts, kw):
+
+    result = minimize(fun=fun, x0=seed, args=args, method=method, options=opts, **kw)
+    return result, null_ok(result)
+
+
+# one curve_fit call and whether it converged
+def curve_fit_once(pre_fit_func, x, y, p0, cf_lower, cf_upper):
+
+    try:
+        return curve_fit(pre_fit_func, x, y, p0=p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=prefit_iter)[0], True
+    except (RuntimeError, ValueError):
+        return None, False
+
+
+# fit and retry from a perturbed seed until fit_once reports ok
+def fit_until_ok(fit_once, seed, perturbation, max_attempts, fit_rng, verbose, label):
 
     n_attempts = 0
     while True:
 
-        # fit from the current seed, done once -2L is finite
-        result = minimize(fun=fun, x0=seed, args=args, method=method, options=opts, **kw)
-        if null_ok(result):
+        # one fit from the current seed
+        result, ok = fit_once(seed)
+        if ok:
             return result, seed
 
-        # give up after max_attempts and keep the inf result
+        # keep the last result after max_attempts
         n_attempts += 1
         if n_attempts >= max_attempts:
             if verbose:
-                print(f"[DEBUG] {label} fit stuck at inf after {max_attempts} attempts — keeping inf result and continuing.")
+                print(f"[DEBUG] {label} failed after {max_attempts} attempts — keeping the last result and continuing.")
             return result, seed
 
         # perturb the seed and retry
         seed = [v * (1 + perturbation * fit_rng.randn()) for v in seed]
 
 
-
-
-
-# Perform the minimizations. 
+# Perform the minimizations.
 def calc_test_statistic(
         data, 
         weights, 
@@ -442,7 +480,7 @@ def calc_test_statistic(
         # Seed lambda_x0 via curve_fit on the sideband counts
         def pre_fit_func(x, *coeffs):
             return lambda_fn(list(coeffs), x)
-
+    
        # p0 = [np.mean(counts)] + [0.0] * N_lambda
         p0 = lambda_x0
 
@@ -451,8 +489,6 @@ def calc_test_statistic(
 
 
         if REPEAT_FITS:
-            pre_fit_success = False
-            n_pre_attempts = 0
             max_pre_attempts = 10
             prefit_p0 = list(p0)
             sb_x = bin_centers[sb_mask]
@@ -460,17 +496,11 @@ def calc_test_statistic(
             finite_mask = np.isfinite(sb_x) & np.isfinite(sb_y)
             sb_x = sb_x[finite_mask]
             sb_y = sb_y[finite_mask]
-            while not pre_fit_success:
-                try:
-                    popt, _ = curve_fit(pre_fit_func, sb_x, sb_y, p0=prefit_p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=prefit_iter)
-                    pre_fit_success = True
-                except (RuntimeError, ValueError):
-                    n_pre_attempts += 1
-                    if n_pre_attempts >= max_pre_attempts:
-                        print(f"[DEBUG] Pre-fit curve_fit failed after {max_pre_attempts} attempts — using last p0 as seed.")
-                        popt = prefit_p0
-                        break
-                    prefit_p0 = [v * (1 + 0.1 * fit_rng.randn()) for v in prefit_p0]
+
+            # retry from a perturbed p0 and fall back to the last p0
+            popt, prefit_p0 = fit_until_ok(lambda start: curve_fit_once(pre_fit_func, sb_x, sb_y, start, cf_lower, cf_upper), prefit_p0, 0.1, max_pre_attempts, fit_rng, True, "Pre-fit curve_fit")
+            if popt is None:
+                popt = prefit_p0
         else:
             popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf', max_nfev=prefit_iter)
         lambda_x0 = list(popt)
@@ -512,19 +542,10 @@ def calc_test_statistic(
         A_lambda = legendre_basis(n_lam, bin_centers) if legendre_lambda else np.zeros((0, n_lam))
 
         # one trailing zero column for the profiled null k
-        n_extra_null = 1 if profile_null_k else 0
-        C_lambda_null = np.hstack([A_lambda, np.zeros((len(A_lambda), n_alp + n_extra_null))])
-        C_kappa_null = np.hstack([np.zeros((len(bin_centers), n_lam)), A_kappa, np.zeros((len(bin_centers), n_extra_null))])
-        C_null = np.vstack([C_lambda_null, C_kappa_null])
+        null_constraints = [positivity_constraint(A_lambda, A_kappa, n_lam, n_alp, 1 if profile_null_k else 0)]
 
         # Number of trailing zero columns for the alt (lambdaS, and k unless fixed)
-        n_extra = 2 if alt_has_k else 1
-        C_lambda_alt = np.hstack([A_lambda, np.zeros((len(A_lambda), n_alp + n_extra))])
-        C_kappa_alt = np.hstack([np.zeros((len(bin_centers), n_lam)), A_kappa, np.zeros((len(bin_centers), n_extra))])
-        C_alt = np.vstack([C_lambda_alt, C_kappa_alt])
-
-        null_constraints = [LinearConstraint(C_null, lb=0, ub=np.inf)]
-        alt_constraints = [LinearConstraint(C_alt, lb=0, ub=np.inf)]
+        alt_constraints = [positivity_constraint(A_lambda, A_kappa, n_lam, n_alp, 2 if alt_has_k else 1)]
 
         # nonlinear lambda_fn gets its positivity constraint evaluated directly
         if not legendre_lambda:
@@ -541,29 +562,23 @@ def calc_test_statistic(
 
     # Null fit. Profile mode adds k as a trailing nuisance
     null_fun = null_fit_likelihood_profilek if profile_null_k else null_fit_likelihood
+
+    # likelihood arguments
     fit_args = (counts, weights, lambda_fn, n_lam, N_kappa, bin_info)
 
-    # retry from a perturbed seed while the null -2L is infinite
     if REPEAT_FITS:
-        result_null_t, x0_null = minimize_until_finite(null_fun, x0_null, fit_args, method, opts, null_kw, 0.1, max_inf_attempts, fit_rng, True, "null")
+        result_null_t, x0_null = fit_until_ok(lambda seed: minimize_once(null_fun, seed, fit_args, method, opts, null_kw), x0_null, 0.1, max_inf_attempts, fit_rng, True, "Null fit")
+
     else:
         result_null_t = minimize(fun=null_fun, x0=x0_null, args=fit_args, method=method, options=opts, **null_kw)
 
     # Null multi-start (mirrors the alt): perturbed seeds around the prefit, keep the lowest -2L
     if REPEAT_FITS:
-        if debug:
-            print(f"[null fit] seed 0: prefit, success={result_null_t.success}, status={result_null_t.status}, -2L={result_null_t.fun:.4f}, msg={result_null_t.message}")
-        null_best_label = "prefit (idx 0)"
-        for restart in range(5):
-            restart_start = [v * (1 + 0.1 * np.random.randn()) for v in x0_null]
-            restart_result = minimize(fun=null_fun, x0=restart_start, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
-            if debug:
-                print(f"[null fit] seed {restart + 1}: random {restart + 1}, success={restart_result.success}, status={restart_result.status}, -2L={restart_result.fun:.4f}, msg={restart_result.message}")
-            if null_ok(restart_result) and (not null_ok(result_null_t) or restart_result.fun < result_null_t.fun):
-                result_null_t = restart_result
-                null_best_label = f"random {restart + 1} (idx {restart + 1})"
-        if debug:
-            print(f"[null fit] best seed: {null_best_label}, -2L = {result_null_t.fun:.4f}")
+
+        # prefit null and five restarts from perturbed seeds
+        null_results = [result_null_t] + [minimize(fun=null_fun, x0=[v * (1 + 0.1 * np.random.randn()) for v in x0_null], args=fit_args, method=method, options=opts, **null_kw) for restart in range(5)]
+        best_null = best_index(null_results, False)
+        result_null_t = null_results[best_null]
 
     if not result_null_t.success:
         print(f"[WARN null fit] {name} trial {trial}: status={result_null_t.status}, msg={result_null_t.message}, -2L={result_null_t.fun}")
@@ -578,19 +593,10 @@ def calc_test_statistic(
 
 
     # Alt fit seeds. Drop the k seed when k is fixed.
-    if not alt_has_k:
-        params0_alt = list(result_null_t.x) + [lambdaS_seed]
-        params0_alt_prefit = list(lambda_x0) + list(kappa_x0) + [lambdaS_seed]
-        alt_fun = alt_fit_likelihood_fixedk
-    elif profile_null_k:
-        # insert lambdaS before the null's profiled k
-        params0_alt = list(result_null_t.x[:n_lam + n_alp]) + [lambdaS_seed, result_null_t.x[-1]]
-        params0_alt_prefit = list(lambda_x0) + list(kappa_x0) + [lambdaS_seed, -.01]
-        alt_fun = alt_fit_likelihood
-    else:
-        params0_alt = list(result_null_t.x) + [lambdaS_seed, -.01]
-        params0_alt_prefit = list(lambda_x0) + list(kappa_x0) + [lambdaS_seed, -.01]
-        alt_fun = alt_fit_likelihood
+    k_seed = [-.01] if alt_has_k else []
+    params0_alt_prefit = list(lambda_x0) + list(kappa_x0) + [lambdaS_seed] + k_seed
+    params0_alt = list(result_null_t.x[:n_lam + n_alp]) + [lambdaS_seed] + ([result_null_t.x[-1]] if profile_null_k else k_seed)
+    alt_fun = alt_fit_likelihood if alt_has_k else alt_fit_likelihood_fixedk
 
 
     if REPEAT_FITS:
@@ -599,27 +605,16 @@ def calc_test_statistic(
             for _ in range(5)
         ]
         all_alt_seeds = [params0_alt, params0_alt_prefit] + rng_seeds
-        all_alt_results = [minimize_until_finite(alt_fun, list(seed), fit_args, method, opts, alt_kw, 0.5, max_inf_attempts, fit_rng, debug, "alt")[0] for seed in all_alt_seeds]
-        seed_labels = ["null", "prefit"] + [f"random {i}" for i in range(1, 6)]
-        valid_indices = [i for i, r in enumerate(all_alt_results) if null_ok(r) and r.fun > 0]
-        search = valid_indices if valid_indices else range(len(all_alt_results))
-        best_idx = min(search, key=lambda i: all_alt_results[i].fun)
+        all_alt_results = [fit_until_ok(lambda start: minimize_once(alt_fun, start, fit_args, method, opts, alt_kw), list(seed), 0.5, max_inf_attempts, fit_rng, debug, "Alt fit")[0] for seed in all_alt_seeds]
+        best_idx = best_index(all_alt_results, True)
         result_alt_t = all_alt_results[best_idx]
         alt_seed_used = "null" if best_idx == 0 else "prefit" if best_idx == 1 else "random"
-        if debug:
-            for index, (result, label) in enumerate(zip(all_alt_results, seed_labels)):
-                print(f"[alt fit] seed {index}: {label}, -2L = {result.fun:.4f}")
-            print(f"[alt fit] best seed: {seed_labels[best_idx]} (idx {best_idx}), -2L = {result_alt_t.fun:.4f}")
 
     else:
-        result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
+        result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=fit_args, method=method, options=opts, **alt_kw)
         alt_seed_used = "null"
 
 
-
-
-    
-    
 
     # Format results
     null_m2L = result_null_t.fun
@@ -636,34 +631,6 @@ def calc_test_statistic(
 
     t = max(null_m2L - alt_m2L, 0.0)
 
-    # per bin rates and kappas at the alt fit
-    alt_lambdas = np.array(lambda_fn(alt_lambda_coeffs, bin_centers), dtype=float)
-    alt_lambdas[middle_bin_indices] += result_alt_t.x[n_lam + n_alp]
-    alt_kappas = np.ones_like(alt_lambdas) if weights is None else legendre_basis(n_alp, bin_centers) @ result_alt_t.x[n_lam : n_lam + n_alp]
-    alt_kappas[middle_bin_indices] /= (1 + alt_k)
-
-    # SR collapsed into one bin as in the likelihood
-    if one_sr_bin:
-        sideband_bins = np.setdiff1d(np.arange(len(bin_centers)), middle_bin_indices)
-        sr_lambdas = alt_lambdas[middle_bin_indices]
-        sr_kappas = alt_kappas[middle_bin_indices]
-        sr_lambda = np.sum(sr_lambdas)
-        sr_kappa = np.sum(sr_lambdas * sr_kappas) / sr_lambda if sr_lambda > 0 else np.mean(sr_kappas)
-        gamma_counts = np.append(counts[sideband_bins], np.sum(counts[middle_bin_indices]))
-        gamma_lambdas = np.append(alt_lambdas[sideband_bins], sr_lambda)
-        gamma_kappas = np.append(alt_kappas[sideband_bins], sr_kappa)
-    else:
-        gamma_counts = counts
-        gamma_lambdas = alt_lambdas
-        gamma_kappas = alt_kappas
-
-    # Pearson chi2 per dof over the bins of the fit
-    n_params =   n_lam + 1
-    if (weights is not None):
-        n_params += (n_alp + 1) 
-    gamma_alt = gamma(gamma_counts, gamma_lambdas, gamma_kappas, n_params)
-
-    
 
     # per bin rates and kappas at the alt fit
     alt_lambdas = np.array(lambda_fn(alt_lambda_coeffs, bin_centers), dtype=float)
@@ -673,14 +640,7 @@ def calc_test_statistic(
 
     # SR collapsed into one bin as in the likelihood
     if one_sr_bin:
-        sideband_bins = np.setdiff1d(np.arange(len(bin_centers)), middle_bin_indices)
-        sr_lambdas = alt_lambdas[middle_bin_indices]
-        sr_kappas = alt_kappas[middle_bin_indices]
-        sr_lambda = np.sum(sr_lambdas)
-        sr_kappa = np.sum(sr_lambdas * sr_kappas) / sr_lambda if sr_lambda > 0 else np.mean(sr_kappas)
-        gamma_counts = np.append(counts[sideband_bins], np.sum(counts[middle_bin_indices]))
-        gamma_lambdas = np.append(alt_lambdas[sideband_bins], sr_lambda)
-        gamma_kappas = np.append(alt_kappas[sideband_bins], sr_kappa)
+        gamma_lambdas, gamma_kappas, gamma_counts = collapse_sr(alt_lambdas, alt_kappas, counts, middle_bin_indices)
     else:
         gamma_counts = counts
         gamma_lambdas = alt_lambdas
@@ -707,13 +667,6 @@ def calc_test_statistic(
                  "t": t,
                  "gamma": gamma_alt,
                  "t_prime": t / gamma_alt}
-
-    # fit results printout
-    if debug:
-        print(f"Results for {name}, trial {trial}:")
-        for key in info_dict:
-            print(f"{key}: {info_dict[key]}")
-
 
     return t, info_dict
 
@@ -808,7 +761,6 @@ def curve_fit_m_inv(
     bin_info = {'n_bins': N_BINS_TOTAL, 'n_sr_bins': 0, 'bins': bins, 'bin_centers': bin_centers, 'middle_bin_indices': middle_bin_indices, 'middle_bin_centers': middle_bin_centers, 'middle_bin_edges': middle_bin_edges}
         
     
-    # one lambda coefficient per degree, kappa pinned to 1
     n_lam = N_lambda + 1
     n_alp = 1
     kappa_pin = 1.0
@@ -819,14 +771,11 @@ def curve_fit_m_inv(
     sb_mask = np.ones(len(bin_centers), dtype=bool)
     sb_mask[middle_bin_indices] = False
 
-    def pre_fit_func(x, *coeffs):
-        return poly_background(list(coeffs), x)
-
     p0 = lambda_x0
     cf_lower = [x[0] if x[0] is not None else -np.inf for x in lambda_bounds]
     cf_upper = [x[1] if x[1] is not None else  np.inf for x in lambda_bounds]
 
-    popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=prefit_iter)
+    popt, _ = curve_fit(poly_background_pre_fit, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=prefit_iter)
     lambda_x0 = list(popt)
 
     kappa_x0 = [kappa_pin] + [0.0] * N_kappa
@@ -838,16 +787,16 @@ def curve_fit_m_inv(
 
     # Minimizer options
     opts = minimizer_options(method)
-    null_kw = dict(bounds=null_bounds)
     if method == "SLSQP":
 
         # Positivity constraint: polynomial >= 0 at all bins
         A_lambda = legendre_basis(n_lam, bin_centers)
         A_kappa = legendre_basis(n_alp, bin_centers)
-        C_lambda_null = np.hstack([A_lambda, np.zeros((len(bin_centers), n_alp))])
-        C_kappa_null = np.hstack([np.zeros((len(bin_centers), n_lam)), A_kappa])
-        C_null = np.vstack([C_lambda_null, C_kappa_null])
-        null_kw = dict(bounds=null_bounds, constraints=LinearConstraint(C_null, lb=0, ub=np.inf))
+
+        null_kw = dict(bounds=null_bounds, constraints=positivity_constraint(A_lambda, A_kappa, n_lam, n_alp, 0))
+
+    else:
+        null_kw = dict(bounds=null_bounds)
 
     # Null fit. Profile mode adds k as a trailing nuisance
     results = minimize(fun=null_fit_likelihood, x0=x0_null, args=(counts, weights, poly_background, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)

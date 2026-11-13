@@ -13,7 +13,7 @@ def score_to_ratio(scores):
 
 
 # ensemble of BDT classifiers: fit on train/val, return raw ensemble-mean scores on the test set plus optional template/grid sets and histories
-def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1, verbose=True, loss_plot_path="/home/rmastand/poisson_likelihoods/bdt_losses.png"):
+def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, hyperparams_dict, X_template=None, X_grid=None, return_history=False, seed=1, verbose=True, loss_plot_path="bdt_losses.png"):
 
     # Define SR and SB from data_samples using mass column (col 0) and middle_bin_indices as SR bin edges
     sr_mask      = (data_samples[:, 0] >= middle_bin_indices[0]) & (data_samples[:, 0] <= middle_bin_indices[-1])
@@ -202,7 +202,7 @@ def bdt_scores_kfold(data_samples, bkg_samples, middle_bin_indices, num_folds, h
 
 
 
-def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_template=None, X_grid=None, X_sts=None, return_history=False, seed=1, loss_plot_path="/home/rmastand/poisson_likelihoods/bdt_losses.png"):
+def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_template=None, X_grid=None, X_sts=None, return_history=False, seed=1, loss_plot_path="bdt_losses.png"):
 
 
     alt_test_data_splits = {}
@@ -291,7 +291,7 @@ def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_templ
 
     return out
 
-def plot_bdt_losses(histories, save_path="/home/rmastand/poisson_likelihoods/bdt_losses.png"):
+def plot_bdt_losses(histories, save_path="bdt_losses.png"):
     num_folds = len(histories)
     fig, axes = plt.subplots(1, num_folds, figsize=(5 * num_folds, 4), sharey=True)
     if num_folds == 1:

@@ -5,7 +5,7 @@ from scipy.special import eval_legendre
 from scipy.optimize import minimize, LinearConstraint, curve_fit, NonlinearConstraint, brentq
 
 
-_max_inf_attempts = 100
+max_inf_attempts = 100
 
 def clip_weights(weights, gamma_ratio=1.1, return_params=False):
 
@@ -73,11 +73,6 @@ def gamma(data_counts, lambdas, kappa, n_params):
 def estimate_kappa(weights):
     return np.mean(weights**2) / np.mean(weights)
 
-
-def gamma(data_counts, lambdas, kappa, n_params):
-
-    pearson = np.sum((data_counts - lambdas)**2 / (kappa * lambdas))
-    return max(1.0, pearson / (len(data_counts) - n_params))
 
 def per_bin_kappa(data_col, weights, bins):
     kappas = np.full(len(bins) - 1, np.nan)
@@ -180,77 +175,50 @@ def atlas_loglinear_seed(lambda_fn, bin_centers, counts, middle_bin_indices, N_l
     counts_m = counts[sb_mask]
 
     if lambda_fn == ATLAS_bkg:
-        # shape_params = [2.40600099e+02, 3.46902043e-02]
-        # p0_hardcoded = 5.27205448e+04
-        # # refit only p0 by evaluating shape at sideband mean
-        # shape_vals = (1 - xx_m)**shape_params[0] * xx_m**(-shape_params[1])
-        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        # x0 = [max(p0, 1.0)] + shape_params
+        
         x0 = [1, 1, 1]
         bounds = [(0.0, None), (0.0, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_2:
-        # shape_params = [3.59779866e-02, 2.47014674e+02]
-        # xx_mid = np.mean(xx_m)
-        # shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1] * xx_m)
-        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        # x0 = [max(p0, 1.0)] + shape_params
+        
         x0 = [1, 1, 1]
         bounds = [(0.0, None), (0.0, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_3:
-        # shape_params = [0.0, 0.0, 4.74233423e+03]
-        # shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1]*xx_m - shape_params[2]*xx_m**2)
-        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        # x0 = [max(p0, 1.0)] + shape_params
+        
         x0 = [1, 1, 1, 0]
         bounds = [(0.0, None), (0.0, None), (0.0, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_4:
-        # shape_params = [1.42412623e-02, 5.54974197e+00, 3.66871484e+03, 2.42432669e+04]
-        # shape_vals = xx_m**(-shape_params[0]) * np.exp(-shape_params[1]*xx_m - shape_params[2]*xx_m**2 - shape_params[3]*xx_m**3)
-        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        # x0 = [max(p0, 1.0)] + shape_params
+        
         x0 = [1, 1, 1, 0, 0]
         bounds = [(0.0, None), (0.0, None), (0.0, None), (0.0, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_5:
-        # shape_params = [1,]
-        # lx = np.log(xx_m)
-        # shape_vals = (1 - xx_m)**shape_params[0] / xx_m**(shape_params[1] + shape_params[2]*lx + shape_params[3]*lx**2)
-        # p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        # x0 = [max(p0, 1.0)] + shape_params
+        
         x0 = [10, 1, 4, 0, 0]
         bounds = [(0.0, None), (0.0, None), (None, None), (None, None), (None, None)]
 
     elif lambda_fn == ATLAS_bkg_6:
-        # Linear approximation of bkg_5's effective exponent over the sideband lx range,
-        # keeping the exponent negative so shape_vals stay small and p0 is correctly scaled.
-        #shape_params = [2.87693892e-19, -73.5, -11.0]
-        #lx = np.log(xx_m)
-        #shape_vals = (1 - xx_m)**shape_params[0] / xx_m**(shape_params[1] + shape_params[2]*lx)
-        #p0 = np.dot(counts_m, shape_vals) / np.dot(shape_vals, shape_vals)
-        #x0 = [max(p0, 1.0)] + shape_params
+       
         x0 = [np.mean(counts), 100, 10, 1]
         bounds = [(0.0, None), (0.0, None), (None, None), (None, None)]
 
     elif lambda_fn == ATLAS_bkg_7:
+
         x0 = [np.mean(counts), 100, 10, 1, 0, 0]
-        # additive offset p5 >= 0, otherwise L-BFGS-B can drive lambda negative where the likelihood is unphysical
         bounds = [(0.0, None), (0.0, None), (None, None), (None, None), (None, None), (0.0, None)]
 
     elif lambda_fn == ATLAS_bkg_8:
-        # param order: p0, p1, p2, p3, p4, p5 (offset), p6 (log^3 coefficient)
+
         x0 = [np.mean(counts), 100, 10, 1, 0, 0, 0]
-        # additive offset p5 >= 0, otherwise L-BFGS-B can drive lambda negative where the likelihood is unphysical
         bounds = [(0.0, None), (0.0, None), (None, None), (None, None), (None, None), (0.0, None), (None, None)]
 
     elif lambda_fn == exp_poly_background:
-        # log-linear least squares on the sideband, N_lambda + 1 Legendre coefficients, plus a trailing additive constant seeded at 0
+
         n_coeffs = N_lambda + 1
         A = legendre_basis(n_coeffs, bin_centers[sb_mask])
         x0 = list(np.linalg.lstsq(A, np.log(counts_m), rcond=None)[0]) + [0.0]
-        # additive constant >= 0 so lambda stays positive
         bounds = [(None, None)] * n_coeffs + [(0.0, None)]
 
     else:
@@ -339,6 +307,44 @@ def null_fit_likelihood_profilek(params, weighted_data_counts, weights=None, lam
 
 REPEAT_FITS = True
 prefit_iter = 100000
+max_inf_attempts = 10
+
+
+# minimizer settings per method
+def minimizer_options(method):
+
+    if method == "SLSQP":
+        return {"ftol": 1e-12, "maxiter": 100000}
+    if method == "L-BFGS-B":
+        return {"ftol": 1e-12, "gtol": 1e-8, "maxiter": 200000, "maxcor": 100}
+    return {"xatol": 1e-6, "fatol": 1e-3, "maxiter": 10000}
+
+
+# fit has a finite -2L
+def null_ok(r):
+    return not (np.isinf(r.fun) or np.isnan(r.fun))
+
+
+# the null and alt inf-retry loops of calc_test_statistic, moved here unchanged
+def minimize_until_finite(fun, seed, args, method, opts, kw, perturbation, max_attempts, fit_rng, verbose, label):
+
+    n_attempts = 0
+    while True:
+
+        # fit from the current seed, done once -2L is finite
+        result = minimize(fun=fun, x0=seed, args=args, method=method, options=opts, **kw)
+        if null_ok(result):
+            return result, seed
+
+        # give up after max_attempts and keep the inf result
+        n_attempts += 1
+        if n_attempts >= max_attempts:
+            if verbose:
+                print(f"[DEBUG] {label} fit stuck at inf after {max_attempts} attempts — keeping inf result and continuing.")
+            return result, seed
+
+        # perturb the seed and retry
+        seed = [v * (1 + perturbation * fit_rng.randn()) for v in seed]
 
 
 
@@ -366,7 +372,7 @@ def calc_test_statistic(
         one_sr_bin=True
         ):
 
-    # fit-start perturbations draw from here, the global RNG belongs to the toy generation
+    # fit-start perturbations 
     fit_rng = np.random.RandomState(trial + 1)
 
     n_alp = N_kappa + 1
@@ -436,7 +442,7 @@ def calc_test_statistic(
         # Seed lambda_x0 via curve_fit on the sideband counts
         def pre_fit_func(x, *coeffs):
             return lambda_fn(list(coeffs), x)
-    
+
        # p0 = [np.mean(counts)] + [0.0] * N_lambda
         p0 = lambda_x0
 
@@ -445,26 +451,26 @@ def calc_test_statistic(
 
 
         if REPEAT_FITS:
-            _pre_fit_success = False
-            _n_pre_attempts = 0
-            _max_pre_attempts = 10
-            _p0 = list(p0)
-            _x = bin_centers[sb_mask]
-            _y = counts[sb_mask]
-            _finite_mask = np.isfinite(_x) & np.isfinite(_y)
-            _x = _x[_finite_mask]
-            _y = _y[_finite_mask]
-            while not _pre_fit_success:
+            pre_fit_success = False
+            n_pre_attempts = 0
+            max_pre_attempts = 10
+            prefit_p0 = list(p0)
+            sb_x = bin_centers[sb_mask]
+            sb_y = counts[sb_mask]
+            finite_mask = np.isfinite(sb_x) & np.isfinite(sb_y)
+            sb_x = sb_x[finite_mask]
+            sb_y = sb_y[finite_mask]
+            while not pre_fit_success:
                 try:
-                    popt, _ = curve_fit(pre_fit_func, _x, _y, p0=_p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=prefit_iter)
-                    _pre_fit_success = True
+                    popt, _ = curve_fit(pre_fit_func, sb_x, sb_y, p0=prefit_p0, bounds=[cf_lower, cf_upper], method='trf', max_nfev=prefit_iter)
+                    pre_fit_success = True
                 except (RuntimeError, ValueError):
-                    _n_pre_attempts += 1
-                    if _n_pre_attempts >= _max_pre_attempts:
-                        print(f"[DEBUG] Pre-fit curve_fit failed after {_max_pre_attempts} attempts — using last p0 as seed.")
-                        popt = _p0
+                    n_pre_attempts += 1
+                    if n_pre_attempts >= max_pre_attempts:
+                        print(f"[DEBUG] Pre-fit curve_fit failed after {max_pre_attempts} attempts — using last p0 as seed.")
+                        popt = prefit_p0
                         break
-                    _p0 = [v * (1 + 0.1 * fit_rng.randn()) for v in _p0]
+                    prefit_p0 = [v * (1 + 0.1 * fit_rng.randn()) for v in prefit_p0]
         else:
             popt, _ = curve_fit(pre_fit_func, bin_centers[sb_mask], counts[sb_mask], p0=p0, bounds=[cf_lower, cf_upper],  method='trf', max_nfev=prefit_iter)
         lambda_x0 = list(popt)
@@ -498,8 +504,8 @@ def calc_test_statistic(
         null_bounds = null_bounds + [(None, 0)]
 
     # Minimizer options
+    opts = minimizer_options(method)
     if method == "SLSQP":
-        opts = {"ftol": 1e-12, "maxiter": 100000}
 
         # Positivity constraint: kappa polynomial >= 0 at all bins, lambda too when Legendre
         A_kappa = legendre_basis(n_alp, bin_centers)
@@ -529,63 +535,35 @@ def calc_test_statistic(
         null_kw = dict(bounds=null_bounds, constraints=null_constraints)
         alt_kw = dict(bounds=alt_bounds, constraints=alt_constraints)
 
-    elif method == "L-BFGS-B":
-        opts = {"ftol": 1e-12, "gtol": 1e-8, "maxiter": 200000, "maxcor": 100}
-        null_kw = dict(bounds=null_bounds)
-        alt_kw = dict(bounds=alt_bounds)
-
     else:
-        opts = {"xatol": 1e-6, "fatol": 1e-3, "maxiter": 10000}
         null_kw = dict(bounds=null_bounds)
         alt_kw = dict(bounds=alt_bounds)
 
     # Null fit. Profile mode adds k as a trailing nuisance
     null_fun = null_fit_likelihood_profilek if profile_null_k else null_fit_likelihood
+    fit_args = (counts, weights, lambda_fn, n_lam, N_kappa, bin_info)
 
-
+    # retry from a perturbed seed while the null -2L is infinite
     if REPEAT_FITS:
-        result_is_inf = True
-        _n_inf_attempts = 0
-        while result_is_inf:
-            result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
-            result_is_inf = np.isinf(result_null_t.fun) or np.isnan(result_null_t.fun)
-            if result_is_inf:
-                _n_inf_attempts += 1
-                # Diagnose why the seed produces inf: check for zero/negative lambda values
-                _lambda_at_seed = lambda_fn(x0_null[:n_lam], bin_centers)
-                _zero_bins = np.where(_lambda_at_seed <= 0)[0]
-                _data_in_zero_bins = counts[_zero_bins] if len(_zero_bins) > 0 else []
-                print(f"[DEBUG inf null] attempt {_n_inf_attempts}: fun={result_null_t.fun}, x={result_null_t.x}")
-                print(f"  seed lambda zeros at bins: {_zero_bins}, data counts there: {_data_in_zero_bins}")
-                print(f"  counts: {counts}")
-                print(f"  x0_null: {x0_null}")
-                if _n_inf_attempts >= _max_inf_attempts:
-                    print(f"[DEBUG] Null fit stuck at inf after {_max_inf_attempts} attempts — keeping inf result and continuing.")
-                    break
-                # Perturb the seed slightly and retry
-                x0_null = [v * (1 + 0.1 * fit_rng.randn()) for v in x0_null]
-    
-    else:  
-        result_null_t = minimize(fun=null_fun, x0=x0_null, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
-
-    def _null_ok(r):
-        return not (np.isinf(r.fun) or np.isnan(r.fun))
+        result_null_t, x0_null = minimize_until_finite(null_fun, x0_null, fit_args, method, opts, null_kw, 0.1, max_inf_attempts, fit_rng, True, "null")
+    else:
+        result_null_t = minimize(fun=null_fun, x0=x0_null, args=fit_args, method=method, options=opts, **null_kw)
 
     # Null multi-start (mirrors the alt): perturbed seeds around the prefit, keep the lowest -2L
     if REPEAT_FITS:
         if debug:
             print(f"[null fit] seed 0: prefit, success={result_null_t.success}, status={result_null_t.status}, -2L={result_null_t.fun:.4f}, msg={result_null_t.message}")
-        _null_best_label = "prefit (idx 0)"
-        for _i in range(5):
-            _s = [v * (1 + 0.1 * np.random.randn()) for v in x0_null]
-            _r = minimize(fun=null_fun, x0=_s, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
+        null_best_label = "prefit (idx 0)"
+        for restart in range(5):
+            restart_start = [v * (1 + 0.1 * np.random.randn()) for v in x0_null]
+            restart_result = minimize(fun=null_fun, x0=restart_start, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)
             if debug:
-                print(f"[null fit] seed {_i + 1}: random {_i + 1}, success={_r.success}, status={_r.status}, -2L={_r.fun:.4f}, msg={_r.message}")
-            if _null_ok(_r) and (not _null_ok(result_null_t) or _r.fun < result_null_t.fun):
-                result_null_t = _r
-                _null_best_label = f"random {_i + 1} (idx {_i + 1})"
+                print(f"[null fit] seed {restart + 1}: random {restart + 1}, success={restart_result.success}, status={restart_result.status}, -2L={restart_result.fun:.4f}, msg={restart_result.message}")
+            if null_ok(restart_result) and (not null_ok(result_null_t) or restart_result.fun < result_null_t.fun):
+                result_null_t = restart_result
+                null_best_label = f"random {restart + 1} (idx {restart + 1})"
         if debug:
-            print(f"[null fit] best seed: {_null_best_label}, -2L = {result_null_t.fun:.4f}")
+            print(f"[null fit] best seed: {null_best_label}, -2L = {result_null_t.fun:.4f}")
 
     if not result_null_t.success:
         print(f"[WARN null fit] {name} trial {trial}: status={result_null_t.status}, msg={result_null_t.message}, -2L={result_null_t.fun}")
@@ -616,44 +594,22 @@ def calc_test_statistic(
 
 
     if REPEAT_FITS:
-        def _run_alt_with_retry(seed):
-            _seed = list(seed)
-            _n_attempts = 0
-            while True:
-                r = minimize(fun=alt_fun, x0=_seed, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
-                if not (np.isinf(r.fun) or np.isnan(r.fun)):
-                    return r
-                _n_attempts += 1
-                if debug:
-                    _lambda_at_seed = lambda_fn(_seed[:n_lam], bin_centers)
-                    _zero_bins = np.where(_lambda_at_seed <= 0)[0]
-                    _data_in_zero_bins = counts[_zero_bins] if len(_zero_bins) > 0 else []
-                    print(f"[DEBUG inf alt] attempt {_n_attempts}: fun={r.fun}, x={r.x}")
-                    print(f"  seed lambda zeros at bins: {_zero_bins}, data counts there: {_data_in_zero_bins}")
-                    print(f"  counts: {counts}")
-                    print(f"  seed: {_seed}")
-                if _n_attempts >= _max_inf_attempts:
-                    if debug:
-                        print(f"[DEBUG] Alt fit stuck at inf after {_max_inf_attempts} attempts — keeping inf result and continuing.")
-                    return r
-                _seed = [v * (1 + 0.5 * fit_rng.randn()) for v in _seed]
-
-        _rng_seeds = [
+        rng_seeds = [
             [v * (1 + 0.5 * fit_rng.randn()) for v in params0_alt]
             for _ in range(5)
         ]
-        _all_alt_seeds = [params0_alt, params0_alt_prefit] + _rng_seeds
-        _all_alt_results = [_run_alt_with_retry(seed) for seed in _all_alt_seeds]
-        _seed_labels = ["null", "prefit"] + [f"random {i}" for i in range(1, 6)]
-        _valid_indices = [i for i, r in enumerate(_all_alt_results) if not (np.isinf(r.fun) or np.isnan(r.fun)) and r.fun > 0]
-        _search = _valid_indices if _valid_indices else range(len(_all_alt_results))
-        _best_idx = min(_search, key=lambda i: _all_alt_results[i].fun)
-        result_alt_t = _all_alt_results[_best_idx]
-        alt_seed_used = "null" if _best_idx == 0 else "prefit" if _best_idx == 1 else "random"
+        all_alt_seeds = [params0_alt, params0_alt_prefit] + rng_seeds
+        all_alt_results = [minimize_until_finite(alt_fun, list(seed), fit_args, method, opts, alt_kw, 0.5, max_inf_attempts, fit_rng, debug, "alt")[0] for seed in all_alt_seeds]
+        seed_labels = ["null", "prefit"] + [f"random {i}" for i in range(1, 6)]
+        valid_indices = [i for i, r in enumerate(all_alt_results) if null_ok(r) and r.fun > 0]
+        search = valid_indices if valid_indices else range(len(all_alt_results))
+        best_idx = min(search, key=lambda i: all_alt_results[i].fun)
+        result_alt_t = all_alt_results[best_idx]
+        alt_seed_used = "null" if best_idx == 0 else "prefit" if best_idx == 1 else "random"
         if debug:
-            for _i, (_r, _lbl) in enumerate(zip(_all_alt_results, _seed_labels)):
-                print(f"[alt fit] seed {_i}: {_lbl}, -2L = {_r.fun:.4f}")
-            print(f"[alt fit] best seed: {_seed_labels[_best_idx]} (idx {_best_idx}), -2L = {result_alt_t.fun:.4f}")
+            for index, (result, label) in enumerate(zip(all_alt_results, seed_labels)):
+                print(f"[alt fit] seed {index}: {label}, -2L = {result.fun:.4f}")
+            print(f"[alt fit] best seed: {seed_labels[best_idx]} (idx {best_idx}), -2L = {result_alt_t.fun:.4f}")
 
     else:
         result_alt_t = minimize(fun=alt_fun, x0=params0_alt, args=(counts, weights, lambda_fn, n_lam, N_kappa, bin_info), method=method, options=opts, **alt_kw)
@@ -752,32 +708,10 @@ def calc_test_statistic(
                  "gamma": gamma_alt,
                  "t_prime": t / gamma_alt}
 
+    # fit results printout
     if debug:
-        from rikabplotlib.plot_utils import newplot
-        import matplotlib.pyplot as plt
-        fig, ax = newplot("full", use_tex=False)
-        plt.hist(data[:,0], bins=bins, histtype='stepfilled', color='gray', label="data", alpha=0.5)
-        if weights is not None:
-            plt.hist(data[:,0], weights=weights, bins=bins, histtype='step', color='black', label="weighted data", alpha=0.5)
-        plt.plot(bin_centers, lambda_fn(null_lambda_coeffs, bin_centers), color='blue', label="null")
-
-        # add alt_lambda_S / num_SR_bins to the alt background in the SR bins
-        alt_lambdaS_per_bin = (result_alt_t.x[n_lam + n_alp] )
-        tmp = lambda_fn(alt_lambda_coeffs, bin_centers)
-        tmp[middle_bin_indices] += alt_lambdaS_per_bin
-        plt.title("alt_lambdaS = {:.2f}".format(result_alt_t.x[n_lam + n_alp] * len(middle_bin_indices)))
-        plt.plot(bin_centers, tmp, color='red', label="alt")
-        #plt.plot(bin_centers, lambda_fn(alt_lambda_coeffs, bin_centers), color='red', label="alt")
-        plt.xlabel('Mass [GeV]')
-        plt.ylabel('Events')
-        plt.legend()
-        mu_tag = f"_MU{mu}" if mu is not None else ""
-        plt.savefig("bad_fit_debug_" + name + mu_tag + f"_trial{trial}.png")
-        plt.close()
-
         print(f"Results for {name}, trial {trial}:")
         for key in info_dict:
-            
             print(f"{key}: {info_dict[key]}")
 
 
@@ -874,14 +808,9 @@ def curve_fit_m_inv(
     bin_info = {'n_bins': N_BINS_TOTAL, 'n_sr_bins': 0, 'bins': bins, 'bin_centers': bin_centers, 'middle_bin_indices': middle_bin_indices, 'middle_bin_centers': middle_bin_centers, 'middle_bin_edges': middle_bin_edges}
         
     
+    # one lambda coefficient per degree, kappa pinned to 1
     n_lam = N_lambda + 1
     n_alp = 1
-
-    bin_centers = bin_info["bin_centers"]
-    bins = bin_info["bins"]
-    middle_bin_indices = bin_info["middle_bin_indices"]
-    middle_bin_edges = bin_info["middle_bin_edges"]
-
     kappa_pin = 1.0
 
     lambda_x0 = [np.mean(counts)] + [0.0] * N_lambda
@@ -908,29 +837,17 @@ def curve_fit_m_inv(
     null_bounds = lambda_bounds + kappa_bounds
 
     # Minimizer options
+    opts = minimizer_options(method)
+    null_kw = dict(bounds=null_bounds)
     if method == "SLSQP":
-        opts = {"ftol": 1e-12, "maxiter": 100000}
 
         # Positivity constraint: polynomial >= 0 at all bins
         A_lambda = legendre_basis(n_lam, bin_centers)
         A_kappa = legendre_basis(n_alp, bin_centers)
-
-        # one trailing zero column for the profiled null k
-        n_extra_null = 0
         C_lambda_null = np.hstack([A_lambda, np.zeros((len(bin_centers), n_alp))])
-        C_kappa_null = np.hstack([np.zeros((len(bin_centers), n_lam)), A_kappa, np.zeros((len(bin_centers), n_extra_null))])
+        C_kappa_null = np.hstack([np.zeros((len(bin_centers), n_lam)), A_kappa])
         C_null = np.vstack([C_lambda_null, C_kappa_null])
-
-
         null_kw = dict(bounds=null_bounds, constraints=LinearConstraint(C_null, lb=0, ub=np.inf))
-
-    elif method == "L-BFGS-B":
-        opts = {"ftol": 1e-12, "gtol": 1e-8, "maxiter": 200000, "maxcor": 100}
-        null_kw = dict(bounds=null_bounds)
-
-    else:
-        opts = {"xatol": 1e-6, "fatol": 1e-3, "maxiter": 10000}
-        null_kw = dict(bounds=null_bounds)
 
     # Null fit. Profile mode adds k as a trailing nuisance
     results = minimize(fun=null_fit_likelihood, x0=x0_null, args=(counts, weights, poly_background, n_lam, N_kappa, bin_info), method=method, options=opts, **null_kw)

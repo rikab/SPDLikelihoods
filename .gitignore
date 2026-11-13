@@ -10,3 +10,13 @@ __pycache__/
 .notebook_backups/
 *.tar.gz
 plot_notebooks/rho_check.ipynb
+
+# local scan machinery
+run_scan.sh
+run_splits.sh
+scan_jobs.py
+merge_shards.py
+scan_progress.py
+scan_status.sh
+fit_test_fraction.py
+local_config.py

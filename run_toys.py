@@ -8,27 +8,15 @@ import pickle
 
 import numpy as np
 import tqdm
-import xgboost as xgb
 
 from utils.stats import calc_test_statistic, calc_np_test_statistic, estimate_kappa, fpr_threshold, consolidate_dicts, ReLU
 
-from utils.toy_data import background_features, calc_r, generate, generate_IAD_data, calc_ell, default_C
+from utils.toy_data import background_features, calc_r, generate, calc_ell, default_C
 
 from utils.bdt import bdt_scores, score_to_ratio
 
-
-n_bins = 500 + 1
-n_sr_bins = 101 # should be odd
-middle_bin_indices = np.arange(n_bins // 2 - n_sr_bins // 2, n_bins // 2 + n_sr_bins // 2 + 1)
-
-bins = np.linspace(-1, 1, n_bins+1)
-bin_centers = 0.5 * (bins[1:] + bins[:-1])
-
-middle_bin_centers = bin_centers[middle_bin_indices]
-middle_bin_edges = np.concatenate((bins[middle_bin_indices] , [bins[middle_bin_indices[-1] + 1]] ))
-
-
-FPR_GRID = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 0.5]
+# default run settings
+import scan_config
 
 # Test names in the order run_single_toy fills them
 TEST_NAMES = ["Poisson",
@@ -44,7 +32,7 @@ TEST_NAMES = ["Poisson",
               r"NP-BDT-$\ell$",
 ]
 
-
+# BDT settings and the default split
 hyperparams_dict = {
     "n_ensemble": 30,
     "n_estimators": 100,
@@ -63,21 +51,11 @@ hyperparams_dict = {
 # x grid the per-toy learned BDT weight is logged on
 bdt_weight_grid = np.linspace(-5, 5, 201)
 
-# per-toy BDT weight logging, overwritten in main
-save_bdt_weights = False
-bdt_weight_log = []
-bdt_loss_log = []
-
 
 # ###################################
 # ########## MAIN FUNCTION ##########
 # ###################################
 def main():
-
-
-
-
-    global save_bdt_weights, bdt_weight_log, bdt_loss_log
 
     # Command-line interface: every test knob is an argument
     parser = argparse.ArgumentParser(description="Run toy pseudoexperiments and save all results.")
@@ -93,27 +71,26 @@ def main():
     # Toy generation options
     parser.add_argument("--seed", type=int, default=None, help="random seed")
     parser.add_argument("--ntoys", type=int, default=1000, help="number of pseudoexperiments")
-    parser.add_argument("--rrm-noise", type=float, default=0.001, help="lognormal noise on the weights")
+    parser.add_argument("--rrm-noise", type=float, default=scan_config.RRM_NOISE, help="lognormal noise on the weights")
 
     # Likelihood ratio options
-    parser.add_argument("--kmode", default="fixed", choices=["free", "fixed", "profile"], help="pin k=0 (fixed), profile k in the alt only (free), or profile k in both null and alt (profile)")
-    parser.add_argument("--n-lambda", type=int, default=5, help="Legendre degree for the lambda polynomial")
-    parser.add_argument("--n-kappa", type=int, default=5, help="Legendre degree for the kappa polynomial")
+    parser.add_argument("--kmode", default=scan_config.KMODE, choices=["free", "fixed", "profile"], help="pin k=0 (fixed), profile k in the alt only (free), or profile k in both null and alt (profile)")
+    parser.add_argument("--n-lambda", type=int, default=scan_config.N_LAMBDA, help="Legendre degree for the lambda polynomial")
+    parser.add_argument("--n-kappa", type=int, default=scan_config.N_KAPPA, help="Legendre degree for the kappa polynomial")
 
     # BDT options
     parser.add_argument("--skip-bdt", action="store_true", help="skip the BDT tests (run them separately)")
     parser.add_argument("--oversample", type=int, default=5, help="S=0 events per real SR event in BDT training and validation, and the BDT-Cut template size relative to B")
-    parser.add_argument("--fpr-grid", default=",".join(f"{f:g}" for f in FPR_GRID), help="comma-separated background efficiencies for the cut-and-count scan")
+    parser.add_argument("--fpr-grid", default=",".join(f"{f:g}" for f in scan_config.FPR_GRID), help="comma-separated background efficiencies for the cut-and-count scan")
 
     # Binning options
-    parser.add_argument("--n-bins", type=int, default=501, help="number of mass bins")
-    parser.add_argument("--n-sr-bins", type=int, default=101, help="number of signal-region bins (odd)")
+    parser.add_argument("--n-bins", type=int, default=scan_config.N_BINS, help="number of mass bins")
+    parser.add_argument("--n-sr-bins", type=int, default=scan_config.N_SR_BINS, help="number of signal-region bins (odd)")
 
     # Output options
     parser.add_argument("--outdir", default="results", help="directory for the output pickle")
     parser.add_argument("--bdt-dir", default=None, help="directory for the BDT weights file (defaults to --outdir)")
     parser.add_argument("--checkpoint-every", type=int, default=100, help="toys between resume checkpoints")
-
     parser.add_argument("--shard", type=int, default=None, help="shard index, appended to the output filenames")
     parser.add_argument("--test-frac", type=float, default=None, help="test fraction f, the rest split 80/20 into train and val; default train 0.45, val 0.1, test 0.45")
 
@@ -138,23 +115,13 @@ def main():
     true_S = signal / args.n_sr_bins
     true_B = background / args.n_sr_bins
 
-    # log the per-toy learned BDT weight 
+    # mass binning
+    current_bin_info = bin_info(args.n_bins, args.n_sr_bins)
+
+    # log the per-toy learned BDT weight
     save_bdt_weights = not args.skip_bdt
     bdt_weight_log = []
     bdt_loss_log = []
-
-    # Global variable fuckery for binning
-    global n_bins, n_sr_bins, middle_bin_indices, bins, bin_centers, middle_bin_centers, middle_bin_edges
-
-    n_bins = args.n_bins
-    n_sr_bins = args.n_sr_bins
-    middle_bin_indices = np.arange(n_bins // 2 - n_sr_bins // 2, n_bins // 2 + n_sr_bins // 2 + 1)
-
-    bins = np.linspace(-1, 1, n_bins+1)
-    bin_centers = 0.5 * (bins[1:] + bins[:-1])
-
-    middle_bin_centers = bin_centers[middle_bin_indices]
-    middle_bin_edges = np.concatenate((bins[middle_bin_indices] , [bins[middle_bin_indices[-1] + 1]] ))
 
     # seed the global numpy RNG
     if args.seed is not None:
@@ -162,13 +129,26 @@ def main():
 
 
     # config record, also the fingerprint a checkpoint is validated against
-    config = {"mode": args.mode, "mu": mu, "signal": signal, "background": args.background, "C": C,
-              "ntoys": args.ntoys, "kmode": args.kmode, "rrm_noise": args.rrm_noise,
-              "n_lambda": args.n_lambda, "n_kappa": args.n_kappa,
-              "n_bins": args.n_bins, "n_sr_bins": args.n_sr_bins, "seed": args.seed,
-              "oversample": args.oversample,
-              "fpr_grid": fpr_grid, "shard": args.shard, "skip_bdt": args.skip_bdt,
-              "hyperparams": dict(hyperparams_dict)}
+    config = {
+        "mode": args.mode,
+        "mu": mu,
+        "signal": signal,
+        "background": args.background,
+        "C": C,
+        "ntoys": args.ntoys,
+        "kmode": args.kmode,
+        "rrm_noise": args.rrm_noise,
+        "n_lambda": args.n_lambda,
+        "n_kappa": args.n_kappa,
+        "n_bins": args.n_bins,
+        "n_sr_bins": args.n_sr_bins,
+        "seed": args.seed,
+        "oversample": args.oversample,
+        "fpr_grid": fpr_grid,
+        "shard": args.shard,
+        "skip_bdt": args.skip_bdt,
+        "hyperparams": dict(hyperparams_dict),
+    }
     fingerprint = repr(sorted((k, repr(v)) for k, v in config.items()))
 
 
@@ -187,7 +167,7 @@ def main():
     outpath = os.path.join(args.outdir, f"results_{stem}.pkl")
     ckpt_path = os.path.join(args.outdir, f"results_{stem}.ckpt")
 
-    results = run_toys(args.ntoys, true_S, true_B, C, args.rrm_noise, args.mode, args.n_lambda, args.n_kappa, args.kmode, args.skip_bdt, fpr_grid, checkpoint_path=ckpt_path, fingerprint=fingerprint, checkpoint_every=args.checkpoint_every, oversample=args.oversample)
+    results = run_toys(args.ntoys, true_S, true_B, current_bin_info, C, args.rrm_noise, args.mode, args.n_lambda, args.n_kappa, args.kmode, args.skip_bdt, fpr_grid, checkpoint_path=ckpt_path, fingerprint=fingerprint, checkpoint_every=args.checkpoint_every, oversample=args.oversample, save_bdt_weights=save_bdt_weights, bdt_weight_log=bdt_weight_log, bdt_loss_log=bdt_loss_log)
 
     payload = {"results": results, "config": config, "test_names": list(results)}
 
@@ -198,17 +178,12 @@ def main():
     # save the per-toy learned BDT weights and member-0 loss curves
     if save_bdt_weights and bdt_weight_log:
         n_est = hyperparams_dict["n_estimators"]
-        def pad_loss(curve):
-
-            out = np.full(n_est, np.nan)
-            out[:len(curve)] = curve
-            return out
         wpath = os.path.join(bdt_dir, f"bdt_weights_{stem}.npz")
         np.savez(wpath,
                  grid=bdt_weight_grid.astype(np.float32),
                  r_hat=np.array(bdt_weight_log, dtype=np.float32),
-                 loss_train=np.array([pad_loss(tr) for tr, va in bdt_loss_log], dtype=np.float32),
-                 loss_val=np.array([pad_loss(va) for tr, va in bdt_loss_log], dtype=np.float32))
+                 loss_train=np.array([pad_loss(tr, n_est) for tr, va in bdt_loss_log], dtype=np.float32),
+                 loss_val=np.array([pad_loss(va, n_est) for tr, va in bdt_loss_log], dtype=np.float32))
         print(f"Saved {wpath}")
 
     # the run is safely on disk, so the resume state is no longer needed
@@ -221,10 +196,7 @@ def main():
 # ###################################
 
 # Generate one toy and its weights
-def generate_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian'):
-
-    # Get the bin info
-    current_bin_info = bin_info()
+def generate_toy(true_S, true_B, current_bin_info, true_C = 2, rrm_noise = 0, mode = 'gaussian'):
 
     # Generate samples
     bg_samples, sg_samples, data_samples = generate(current_bin_info, true_B, true_S, C = true_C, mode = mode)
@@ -238,9 +210,9 @@ def generate_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian'):
 
 
 # S=0 sample in the SR bins only
-def generate_sr_background(true_B, true_C, mode, oversample):
+def generate_sr_background(true_B, true_C, mode, oversample, current_bin_info):
 
-    sr_bin_info = {"bin_centers": middle_bin_centers, "middle_bin_indices": np.arange(len(middle_bin_centers))}
+    sr_bin_info = {"bin_centers": current_bin_info["middle_bin_centers"], "middle_bin_indices": np.arange(len(current_bin_info["middle_bin_centers"]))}
     return generate(sr_bin_info, oversample * true_B, 0.0, C=true_C, mode=mode)[0]
 
 
@@ -260,12 +232,12 @@ def split_train_val_test(samples, train_frac, test_frac):
 
 
 # Test: BDT ell-Weights
-def bdt_ell_test(bdt_rs, estimated_mu, sb_mask, data_samples_test, true_B, N_lambdas, N_kappas, kmode, fallback_info):
+def bdt_ell_test(bdt_rs, estimated_mu, sb_mask, data_samples_test, true_B, current_bin_info, N_lambdas, N_kappas, kmode, fallback_info):
 
     # BDT ell-weights
     bdt_ells = np.zeros_like(bdt_rs)
     if estimated_mu > 1e-3:
-        bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
+        bdt_ells = ell_from_r(bdt_rs, estimated_mu)
         bdt_ells = bdt_ells / sb_mean(bdt_ells, sb_mask)
 
     # BDT-r fallback
@@ -274,11 +246,11 @@ def bdt_ell_test(bdt_rs, estimated_mu, sb_mask, data_samples_test, true_B, N_lam
 
     # test statistic
     null_x0 = (true_B * hyperparams_dict["test_frac"] * np.mean(bdt_ells), estimate_kappa(bdt_ells))
-    return bdt_ells, calc_test_statistic(data_samples_test, bdt_ells, bin_info(), null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)[1]
+    return bdt_ells, calc_test_statistic(data_samples_test, bdt_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)[1]
 
 
 # Test: Poisson-Test and Poisson-Train+Val
-def split_poisson_tests(data_samples, test_index, true_B, N_lambdas, N_kappas, kmode):
+def split_poisson_tests(data_samples, test_index, true_B, current_bin_info, N_lambdas, N_kappas, kmode):
 
     # test split rows and fraction
     test_mask = np.zeros(len(data_samples), dtype=bool)
@@ -288,8 +260,13 @@ def split_poisson_tests(data_samples, test_index, true_B, N_lambdas, N_kappas, k
     # Poisson test on each part
     infos = {}
     for name, mask, fraction in [("Poisson-Test", test_mask, test_frac), ("Poisson-Train+Val", ~test_mask, 1 - test_frac)]:
-        infos[name] = calc_test_statistic(data_samples[mask], None, bin_info(), (true_B * fraction, 0), N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)[1]
+        infos[name] = calc_test_statistic(data_samples[mask], None, current_bin_info, (true_B * fraction, 0), N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)[1]
     return infos
+
+
+# ell from r at signal fraction mu
+def ell_from_r(r, mu):
+    return ReLU(r - 1 + mu + 1e-9) / (mu + 1e-9)
 
 
 # mu-hat of a Poisson test
@@ -302,32 +279,24 @@ def poisson_mu(info):
 
 
 # Generate one toy and run all the tests on it
-def run_single_toy(true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None, oversample = 5):
+def run_single_toy(true_S, true_B, current_bin_info, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip_bdt = False, fpr_grid = None, oversample = 5, save_bdt_weights = False, bdt_weight_log = None, bdt_loss_log = None):
 
-    data_samples, ells, rs = generate_toy(true_S, true_B, true_C, rrm_noise, mode)
-    return run_tests(data_samples, ells, rs, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, true_C, mode, oversample)
+    data_samples, ells, rs = generate_toy(true_S, true_B, current_bin_info, true_C, rrm_noise, mode)
+    return run_tests(data_samples, ells, rs, true_B, current_bin_info, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, true_C, mode, oversample, save_bdt_weights, bdt_weight_log, bdt_loss_log)
 
 # Run all the tests on one dataset
-def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode = "free", skip_bdt = True, fpr_grid = None, true_S = None, true_C = None, mode = None, oversample = 5):
-
-    # bin info for the fits, from the module geometry
-    current_bin_info = bin_info()
+def run_tests(data_samples, ells, rs, true_B, current_bin_info, N_lambdas = 5, N_kappas = 5, kmode = "free", skip_bdt = True, fpr_grid = None, true_S = None, true_C = None, mode = None, oversample = 5, save_bdt_weights = False, bdt_weight_log = None, bdt_loss_log = None):
 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
     poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
-
-    # ########## Test: Cut-and-Count (Approx FPR ~ 50%) ##########
-    data_cut = data_samples[rs > rs.mean()]
-    null_x0 = (true_B * np.mean(rs > rs.mean()), 0)
-    cut_t, cut_info = calc_test_statistic(data_cut, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
     # split fractions
     train_frac = hyperparams_dict["train_frac"]
     test_frac = hyperparams_dict["test_frac"]
 
     # split indices of the toy's SR and SB, same window as run_lhco.py
-    sr_mask = (data_samples[:, 0] >= middle_bin_edges[0]) & (data_samples[:, 0] <= middle_bin_edges[-1])
+    sr_mask = (data_samples[:, 0] >= current_bin_info["middle_bin_edges"][0]) & (data_samples[:, 0] <= current_bin_info["middle_bin_edges"][-1])
     sr_train_index, sr_val_index, sr_test_index = split_train_val_test(np.flatnonzero(sr_mask), train_frac, test_frac)
     sb_test_index = split_train_val_test(np.flatnonzero(~sr_mask), train_frac, test_frac)[2]
 
@@ -337,7 +306,7 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     ells_test, rs_test = ells[test_index], rs[test_index]
 
     # Test: Poisson-Test and Poisson-Train+Val
-    split_poisson_infos = split_poisson_tests(data_samples, test_index, true_B, N_lambdas, N_kappas, kmode)
+    split_poisson_infos = split_poisson_tests(data_samples, test_index, true_B, current_bin_info, N_lambdas, N_kappas, kmode)
 
     # ########## Test: \ell-Weights ##########
     null_x0 = (true_B * test_frac * np.mean(ells_test), estimate_kappa(ells_test))
@@ -383,10 +352,10 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     # ########### BDT Tests ##########
     # ################################
 
-    fpr_grid = FPR_GRID if fpr_grid is None else fpr_grid
+    fpr_grid = scan_config.FPR_GRID if fpr_grid is None else fpr_grid
 
     # independent S=0 template in the SR for the FPR thresholds
-    X_template = generate_sr_background(true_B, true_C, mode, oversample)[:, 1:]
+    X_template = generate_sr_background(true_B, true_C, mode, oversample, current_bin_info)[:, 1:]
 
     # SR training and validation events from the split indices
     SR_train = data_samples[sr_train_index]
@@ -411,7 +380,7 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
         bdt_out = {"scores": np.full(len(data_samples_test), 0.5), "template_scores": np.full(len(X_template), 0.5), "grid_scores": np.full(len(bdt_weight_grid), 0.5), "histories": {0: {"train": [[]], "val": [[]]}}}
 
     # scores to density ratios, rescaled so the test split's SB mean r is 1
-    sb_mask = (data_samples_test[:, 0] < middle_bin_edges[0]) | (data_samples_test[:, 0] > middle_bin_edges[-1])
+    sb_mask = (data_samples_test[:, 0] < current_bin_info["middle_bin_edges"][0]) | (data_samples_test[:, 0] > current_bin_info["middle_bin_edges"][-1])
     bdt_rs = score_to_ratio(bdt_out["scores"])
     sb_scale = sb_mean(bdt_rs, sb_mask)
     bdt_rs = bdt_rs / sb_scale
@@ -427,11 +396,11 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
     bdt_r_t, bdt_r_info = calc_test_statistic(data_samples_test, bdt_rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, pin_kappa=True, one_sr_bin=False)
 
     # Test: BDT ell-Weights
-    bdt_ells, bdt_ell_info = bdt_ell_test(bdt_rs, poisson_mu(split_poisson_infos["Poisson-Train+Val"]), sb_mask, data_samples_test, true_B, N_lambdas, N_kappas, kmode, bdt_r_info)
+    bdt_ells, bdt_ell_info = bdt_ell_test(bdt_rs, poisson_mu(split_poisson_infos["Poisson-Train+Val"]), sb_mask, data_samples_test, true_B, current_bin_info, N_lambdas, N_kappas, kmode, bdt_r_info)
 
     # Test: BDT ell-Weights, each Poisson mu-hat
     for name, info in split_poisson_infos.items():
-        out[r"BDT-$\ell$-Weights (" + name + ")"] = bdt_ell_test(bdt_rs, poisson_mu(info), sb_mask, data_samples_test, true_B, N_lambdas, N_kappas, kmode, bdt_r_info)[1]
+        out[r"BDT-$\ell$-Weights (" + name + ")"] = bdt_ell_test(bdt_rs, poisson_mu(info), sb_mask, data_samples_test, true_B, current_bin_info, N_lambdas, N_kappas, kmode, bdt_r_info)[1]
 
 
     out[TEST_NAMES[7]] = bdt_r_info
@@ -455,20 +424,17 @@ def run_tests(data_samples, ells, rs, true_B, N_lambdas = 5, N_kappas = 5, kmode
         fpr_info["fpr_realized"] = float(np.mean(template_rs > threshold))
         fpr_info["n_selected"] = int(keep.sum())
         fpr_info["n_total"] = int(len(bdt_rs))
-        out[f"BDT-Cut-FPR{fpr:g}"] = fpr_info
+        out[fpr_test_name(fpr)] = fpr_info
 
     return out
 
 
 
 # Function to loop over the above thing and format nicely
-def run_toys(N_toys, true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 0, N_kappas = 0, kmode = "fixed", skip_bdt = False, fpr_grid = None, checkpoint_path = None, fingerprint = None, checkpoint_every = 100, oversample = 5):
+def run_toys(N_toys, true_S, true_B, current_bin_info, true_C = 2, rrm_noise = 0, mode = 'gaussian', N_lambdas = 0, N_kappas = 0, kmode = "fixed", skip_bdt = False, fpr_grid = None, checkpoint_path = None, fingerprint = None, checkpoint_every = 100, oversample = 5, save_bdt_weights = False, bdt_weight_log = None, bdt_loss_log = None):
 
-    global bdt_weight_log, bdt_loss_log
-
-    # drop the BDT tests when they are run separately
-    fpr_grid = FPR_GRID if fpr_grid is None else fpr_grid
-    active_names = TEST_NAMES[:6] if skip_bdt else all_test_names(fpr_grid)
+    # FPR grid default
+    fpr_grid = scan_config.FPR_GRID if fpr_grid is None else fpr_grid
 
     results_dict = {}
     start_toy = 0
@@ -486,16 +452,16 @@ def run_toys(N_toys, true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian
 
     for toy in tqdm.tqdm(range(start_toy, N_toys), initial=start_toy, total=N_toys):
 
-        r = run_single_toy(true_S, true_B, true_C, rrm_noise, mode, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, oversample)
+        r = run_single_toy(true_S, true_B, current_bin_info, true_C, rrm_noise, mode, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, oversample, save_bdt_weights, bdt_weight_log, bdt_loss_log)
 
         for key in r:
             results_dict.setdefault(key, []).append(r[key])
 
         # checkpoint on a fixed cadence, so a kill costs at most checkpoint_every toys
         if checkpoint_path is not None and (toy + 1) % checkpoint_every == 0 and (toy + 1) < N_toys:
-            save_checkpoint(checkpoint_path, fingerprint, toy + 1, results_dict)
+            save_checkpoint(checkpoint_path, fingerprint, toy + 1, results_dict, bdt_weight_log, bdt_loss_log)
 
-    # Consolodate dictionaries to format results
+    # Consolidate dictionaries to format results
     results_dict_consolidated = {key : consolidate_dicts(results_dict[key]) for key in results_dict}
     return results_dict_consolidated
 
@@ -503,7 +469,18 @@ def run_toys(N_toys, true_S, true_B, true_C = 2, rrm_noise = 0, mode = 'gaussian
 # ##############################
 # ########## BINNING ###########
 # ##############################
-def bin_info():
+def bin_info(n_bins, n_sr_bins):
+
+    # SR bin indices
+    middle_bin_indices = np.arange(n_bins // 2 - n_sr_bins // 2, n_bins // 2 + n_sr_bins // 2 + 1)
+
+    # edges and centers
+    bins = np.linspace(-1, 1, n_bins+1)
+    bin_centers = 0.5 * (bins[1:] + bins[:-1])
+
+    # SR centers and edges
+    middle_bin_centers = bin_centers[middle_bin_indices]
+    middle_bin_edges = np.concatenate((bins[middle_bin_indices] , [bins[middle_bin_indices[-1] + 1]] ))
 
     return {'n_bins': n_bins, 'n_sr_bins': n_sr_bins, 'bins': bins, 'bin_centers': bin_centers, 'middle_bin_indices': middle_bin_indices, 'middle_bin_centers': middle_bin_centers, 'middle_bin_edges': middle_bin_edges}
 
@@ -512,7 +489,7 @@ def bin_info():
 # ########## SAVING AND LOADING CHECKPOINTS ##########
 # ####################################################
 
-def save_checkpoint(path, fingerprint, toys_done, results_dict):
+def save_checkpoint(path, fingerprint, toys_done, results_dict, bdt_weight_log, bdt_loss_log):
 
     payload = {"fingerprint": fingerprint,
                "toys_done": toys_done,
@@ -553,10 +530,12 @@ def fpr_test_name(fpr):
     return f"BDT-Cut-FPR{fpr:g}"
 
 
-def all_test_names(fpr_grid=None):
+# loss curve padded with NaN to the full number of trees
+def pad_loss(curve, n_est):
 
-    fpr_grid = FPR_GRID if fpr_grid is None else fpr_grid
-    return TEST_NAMES + [fpr_test_name(fpr) for fpr in fpr_grid]
+    out = np.full(n_est, np.nan)
+    out[:len(curve)] = curve
+    return out
 
 
 if __name__ == "__main__":

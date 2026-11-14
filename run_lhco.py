@@ -24,7 +24,7 @@ np.seterr(divide='ignore', over='ignore', invalid='ignore')
 parser = argparse.ArgumentParser()
 parser.add_argument("--OVERSAMPLE", type=int, default=1)
 parser.add_argument("--TRIAL_START", type=int, default=0)
-parser.add_argument("--TRIAL_STOP", type=int, default=1000)
+parser.add_argument("--TRIAL_STOP", type=int, default=1)
 
 parser.add_argument("--BACKGROUND", type=int, default=121352)#121352) # original number of SR bkg events
 parser.add_argument("--DATASET_FRAC", type=float, default=1.0) # expected SR bkg = BACKGROUND * DATASET_FRAC
@@ -42,8 +42,13 @@ parser.add_argument("--MODE", type=str, default="iad")
 parser.add_argument("--STAGE", type=str, default="run", choices=["run", "consolidate"])
 parser.add_argument("--DEBUG", action="store_true", default=False)
 parser.add_argument("--TEST_FRAC", type=float, default=0.5)
+# Run only trial TRIAL_START and save what plot_notebooks/lhco_single_trial_plot.ipynb needs to PLOT_FILE
+parser.add_argument("--SINGLE_TRIAL_WITH_PLOTS", action="store_true", default=False)
+parser.add_argument("--PLOT_FILE", type=str, default="plot_notebooks/lhco_single_trial_plot_data.npz")
 
-
+# the single-trial plot uses its own settings as defaults (explicit command-line values still win)
+if parser.parse_known_args()[0].SINGLE_TRIAL_WITH_PLOTS:
+    parser.set_defaults(OVERSAMPLE=2, B_TAG="1x", MU="0.1", FIT_FUNC="poly_background_7", TEST_FRAC=0.7)
 
 args = parser.parse_args()
 n_bins = args.NUM_BINS_TOTAL
@@ -546,6 +551,12 @@ def run_tests(
     fpr, tpr, thresholds = roc_curve(sts_labels, bdt_out["sts_scores"])
     out["BDT-ROC"] = {"fpr": fpr, "tpr": tpr, "thresholds": thresholds}
 
+    # what the single-trial feature plot needs (test events, their weights, the template weights, labels, SR mask)
+    if args.SINGLE_TRIAL_WITH_PLOTS:
+        # physical-space (unstandardized) test events, same layout as X_test: mass first, then the 4 BDT features
+        X_test_phys = np.concatenate([mm_scaler.inverse_transform(X_test[:, :1]), std_scaler.inverse_transform(X_test[:, 1:])], axis=1)
+        out["features"] = {"X_test": X_test, "X_test_phys": X_test_phys, "bdt_rs": bdt_rs, "bdt_ells": bdt_ells, "template_rs": template_rs, "y_test": y_test, "sr_mask": sr_mask}
+
     return out
 
 
@@ -570,7 +581,13 @@ def trial_path(trial):
 # Run each toy, compute test statistics, save one pickle per trial
 # ============================================================
 
-if args.STAGE == "run":
+if args.SINGLE_TRIAL_WITH_PLOTS:
+
+    result = run_single_toy(MU, args.TRIAL_START, N_lambdas = n_lambdas, N_kappas = args.n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID, debug=args.DEBUG)
+    np.savez(args.PLOT_FILE, **result["features"])
+    print(f"Saved plot data to {args.PLOT_FILE}")
+
+elif args.STAGE == "run":
 
     for TRIAL in tqdm(range(args.TRIAL_START, args.TRIAL_STOP), desc="Running toys"):
         result = run_single_toy(MU, TRIAL, N_lambdas = n_lambdas, N_kappas = args.n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID, debug=args.DEBUG)

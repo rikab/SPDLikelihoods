@@ -7,18 +7,20 @@ import numpy as np
 import matplotlib.pyplot as plt
 from scipy.stats import chi2, wasserstein_distance
 from tqdm import tqdm
-from rikabplotlib.plot_utils import newplot, hist_with_errors, hist_with_outline
-use_tex = False
-import argparse
+from rikabplotlib.plot_utils import newplot
 
-from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold, curve_fit_m_inv
+import argparse
+import pickle
+from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold
 
 from utils.bdt import bdt_scores, score_to_ratio
 from utils.lhco import pull_total_data, pull_total_labels, generate_IAD_data, pull_standard_test_set
 
-from utils.stats import legendre_basis, poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, ATLAS_bkg_7, ATLAS_bkg_8, exp_poly_background, clip_weights
+from utils.stats import poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, ATLAS_bkg_7, ATLAS_bkg_8, exp_poly_background
 
 np.seterr(divide='ignore', over='ignore', invalid='ignore')
+
+use_tex = False
 
 
 parser = argparse.ArgumentParser()
@@ -36,15 +38,13 @@ parser.add_argument("--NUM_BINS_SR", type=int, default=75)
 parser.add_argument("--n_alphas", type=int, default=0)
 
 
-#parser.add_argument("--PLOTS_DIR", type=str, default="plots_335_75")
-
 parser.add_argument("--MODE", type=str, default="iad")
 parser.add_argument("--STAGE", type=str, default="run", choices=["run", "consolidate"])
 parser.add_argument("--DEBUG", action="store_true", default=False)
 parser.add_argument("--TEST_FRAC", type=float, default=0.5)
 # Run only trial TRIAL_START and save what plot_notebooks/lhco_single_trial_plot.ipynb needs to PLOT_FILE
 parser.add_argument("--SINGLE_TRIAL_WITH_PLOTS", action="store_true", default=False)
-parser.add_argument("--PLOT_FILE", type=str, default="plot_notebooks/lhco_single_trial_plot_data.npz")
+parser.add_argument("--PLOT_FILE", type=str, default="data/iad/B1x/lhco_single_trial_plot_data.npz")
 
 # the single-trial plot uses its own settings as defaults (explicit command-line values still win)
 if parser.parse_known_args()[0].SINGLE_TRIAL_WITH_PLOTS:
@@ -57,25 +57,14 @@ N_TRIALS = args.TRIAL_STOP - args.TRIAL_START
 SUFFIX = ""
 ONE_SR_BIN = True
 
+# fit function name -> function; the trailing number of the (exp_)poly names is the number of lambdas
+POLY_ORDERS = (3, 5, 7, 9, 11)
+ATLAS_FUNCS = [ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, ATLAS_bkg_7, ATLAS_bkg_8]
 ff_dict = {
-    "poly_background_3":poly_background,
-    "poly_background_5":poly_background,
-    "poly_background_7":poly_background,
-    "poly_background_9":poly_background,
-    "poly_background_11":poly_background,
-    "ATLAS_bkg":ATLAS_bkg,
-    "ATLAS_bkg_2":ATLAS_bkg_2,
-    "ATLAS_bkg_3":ATLAS_bkg_3,
-    "ATLAS_bkg_4":ATLAS_bkg_4,
-    "ATLAS_bkg_5":ATLAS_bkg_5,
-    "ATLAS_bkg_6":ATLAS_bkg_6,
-    "ATLAS_bkg_7":ATLAS_bkg_7,
-    "ATLAS_bkg_8":ATLAS_bkg_8,
-    "exp_poly_background_3":exp_poly_background,
-    "exp_poly_background_5":exp_poly_background,
-    "exp_poly_background_7":exp_poly_background,
-    "exp_poly_background_9":exp_poly_background,
-    "exp_poly_background_11":exp_poly_background,
+    **{f"poly_background_{n}": poly_background for n in POLY_ORDERS},
+    **{f"exp_poly_background_{n}": exp_poly_background for n in POLY_ORDERS},
+    "ATLAS_bkg": ATLAS_bkg,
+    **{f"ATLAS_bkg_{i}": f for i, f in enumerate(ATLAS_FUNCS, start=2)},
 }
 
 plots_dir = f"plots_{args.NUM_BINS_TOTAL}_{args.NUM_BINS_SR}{SUFFIX}"
@@ -88,23 +77,10 @@ if not os.path.exists(pickles_dir):
     
 
 fit_function = ff_dict[args.FIT_FUNC]
-if args.FIT_FUNC == "poly_background_3":
-    n_lambdas = 3
-elif args.FIT_FUNC == "poly_background_5":
-    n_lambdas = 5
-elif args.FIT_FUNC == "poly_background_7":
-    n_lambdas = 7
-elif args.FIT_FUNC == "poly_background_9":
-    n_lambdas = 9
-elif args.FIT_FUNC == "poly_background_11":
-    n_lambdas = 11
-elif args.FIT_FUNC.startswith("exp_poly_background_"):
+if args.FIT_FUNC.startswith(("poly_background_", "exp_poly_background_")):
     n_lambdas = int(args.FIT_FUNC.split("_")[-1])
 else:
-    n_lambdas = 21
-
-# Toy settings
-
+    n_lambdas = 21  # ATLAS_bkg*
 
 
 OVERSAMPLE = args.OVERSAMPLE
@@ -114,9 +90,6 @@ background_tag = args.B_TAG if args.B_TAG is not None else args.BACKGROUND # use
 background = args.BACKGROUND * args.DATASET_FRAC # expected number of SR bkg events
 signal = float(MU) / (1 - float(MU)) * background
 TRAIN_VAL_SPLIT = 0.5
-
-# Fit settings
-
 
 
 # Geometry
@@ -128,8 +101,6 @@ bin_centers = 0.5 * (bins[1:] + bins[:-1])
 
 middle_bin_centers = bin_centers[middle_bin_indices]
 middle_bin_edges = np.concatenate((bins[middle_bin_indices] , [bins[middle_bin_indices[-1] + 1]] ))
-
-# @RADHA, is there a better way to do this global bin info
 def bin_info():
 
     return {'n_bins': n_bins, 'n_sr_bins': n_sr_bins, 'bins': bins, 'bin_centers': bin_centers, 'middle_bin_indices': middle_bin_indices, 'middle_bin_centers': middle_bin_centers, 'middle_bin_edges': middle_bin_edges}
@@ -153,18 +124,6 @@ hyperparams_dict = {
        "max_leaves":31,
       "grow_policy": "lossguide",
 }
-
-# hyperparams_dict = {
-#     "n_ensemble": 100,
-#     "n_estimators": 100,
-#     "max_depth": 1,
-#     "learning_rate": 0.1,
-#     "subsample": 0.7,
-#     "early_stopping_rounds": 10,
-#     "min_split_loss": 0,
-#     "max_delta_step": 0,
-#     "sampling_method": "uniform",
-# }
 
 
 FPR_GRID = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 0.5]
@@ -220,79 +179,17 @@ def run_tests(
 
 
     current_bin_info = bin_info()
-    # import matplotlib.pyplot as plt
-    # plt.figure()
-    # popt =  curve_fit_m_inv(data_samples[:,0],
-    #                        None, 
-    #                        current_bin_info["middle_bin_edges"][0], 
-    #                        current_bin_info["middle_bin_edges"][-1], 
-    #                        current_bin_info["bins"][0], 
-    #                        current_bin_info["bins"][-1], 
-    #                        current_bin_info["bins"][1] - current_bin_info["bins"][0], 
-    #                        N_lambda=9)
-
-
-    # SB_LEFT = current_bin_info["bins"][0]
-    # SB_RIGHT = current_bin_info["bins"][-1]
-    # SR_LEFT = current_bin_info["middle_bin_edges"][0]
-    # SR_RIGHT = current_bin_info["middle_bin_edges"][-1]
-    # bin_width = current_bin_info["bins"][1] - current_bin_info["bins"][0]
-    # N_SB_RIGHT_BINS = round((SB_RIGHT - SR_RIGHT) / bin_width)
-    # N_SB_LEFT_BINS = round((SR_LEFT - SB_LEFT) / bin_width)
-    # N_BINS_TOTAL = N_SB_LEFT_BINS + N_SB_RIGHT_BINS
-    # bins_SB_left = np.linspace(SB_LEFT, SR_LEFT, N_SB_LEFT_BINS+1)
-    # bins_SB_right = np.linspace(SR_RIGHT, SB_RIGHT, N_SB_RIGHT_BINS+1)
-    # bins = np.concatenate([bins_SB_left, bins_SB_right])
-    # bin_centers = 0.5*np.concatenate([bins_SB_left[1:] + bins_SB_left[:-1], bins_SB_right[1:] + bins_SB_right[:-1]])
-    # counts = np.concatenate([np.histogram(data_samples[:,0], bins=bins_SB_left)[0],np.histogram(data_samples[:,0], bins=bins_SB_right)[0]])
-    # plt.step(bin_centers, counts, where='mid', color='black', label="Toy data")
-    # plt.plot(current_bin_info["bin_centers"], poly_background(popt, current_bin_info["bin_centers"]), color='blue')
-    # plt.savefig(f"tmp.png")
-    # exit()
-
-    # bin info for the fits, from the module geometry
     
 
     # ########## Test: Poisson ##########
     null_x0 = (true_B, 0)
     poisson_t, poisson_info = calc_test_statistic(data_samples, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function, debug=debug, trial=TRIAL, name="Poisson", mu=MU, one_sr_bin=ONE_SR_BIN)
 
-    # # ########## Test: Cut-and-Count (Approx FPR ~ 50%) ##########
-    # data_cut = data_samples[rs > rs.mean()]
-    # null_x0 = (true_B * np.mean(rs > rs.mean()), 0)
-    # cut_t, cut_info = calc_test_statistic(data_cut, None, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
-
-    # # ########## Test: \ell-Weights ##########
-    # null_x0 = (true_B * np.mean(ells), estimate_kappa(ells))
-    # ell_t, ell_info = calc_test_statistic(data_samples, ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
-
-    # # ########## Test: r-Weights ##########
-    # null_x0 = (true_B * np.mean(rs), estimate_kappa(rs))
-    # r_t, r_info = calc_test_statistic(data_samples, rs, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode)
-
-    # # ########## Test: PRL-Style ##########
-    # null_x0 = (true_B * np.mean(ells), estimate_kappa(ells))
-    # estimated_lambdaB, estimated_lambdaS = poisson_info["alt_lambdaB"], poisson_info["alt_lambdaS"]
-    # estimated_mu = estimated_lambdaS / (estimated_lambdaS + estimated_lambdaB)
-    
-    # if estimated_mu > 1e-3:
-    #     prl_ells = ReLU(rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
-    #     prl_t, prl_info = calc_test_statistic(data_samples, prl_ells, current_bin_info, null_x0, N_lambda=N_lambdas, N_kappa=N_kappas, kmode=kmode, lambda_fn=fit_function)
-    # else:
-    #     prl_t = poisson_t
-    #     prl_info = poisson_info
-        
+   
 
     # Save the non-BDT tests
-    out = {TEST_NAMES[0]: poisson_info,
-        #    TEST_NAMES[1]: cut_info,
-           # TEST_NAMES[2]: ell_info,
-           # TEST_NAMES[3]: r_info,
-           # TEST_NAMES[4]: prl_info,
-           # TEST_NAMES[5]: aux_prl_info,
-    }
+    out = {TEST_NAMES[0]: poisson_info}
 
-  
 
     # ################################
     # ########### BDT Tests ##########
@@ -379,7 +276,6 @@ def run_tests(
     sb_mask = (data_samples_test[:, 0] < middle_bin_edges[0]) | (data_samples_test[:, 0] > middle_bin_edges[-1])
     sr_mask = ~sb_mask  
     if debug:
-        import matplotlib.pyplot as plt
         plt.figure()
         plt.hist(bdt_rs[sb_mask], bins = 50, histtype = 'stepfilled', color = 'blue', label = "BDT-Weights (SB)", alpha = 0.5)
         plt.hist(bdt_rs[sr_mask], bins = 50, histtype = 'stepfilled', color = 'green', label = "BDT-Weights (SR)", alpha = 0.5)
@@ -408,11 +304,8 @@ def run_tests(
         plt.close()
 
 
-    
-    
     # template_rs went through the same normalization as bdt_rs above (clipping is off), so the FPR threshold lives in the space it is applied in
     # template_rs = np.minimum(template_rs / r_scale, clip_cutoff) * clip_scale
-
 
 
 
@@ -436,13 +329,7 @@ def run_tests(
     if estimated_mu > 1e-6:
         bdt_ells = ReLU(bdt_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
 
-
-
-
-
-        #bdt_ells = np.clip(bdt_ells, 0, 2)
         if debug:
-                import matplotlib.pyplot as plt
                 plt.figure()
                 plt.hist(bdt_ells[sb_mask], bins = 100, histtype = 'stepfilled', color = 'blue', label = "BDT-Weights (SB)", alpha = 0.5, density=True)
                 plt.hist(bdt_ells[sr_mask], bins = 100, histtype = 'stepfilled', color = 'green', label = "BDT-Weights (SR)", alpha = 0.5, density=True)
@@ -456,7 +343,6 @@ def run_tests(
         template_ells = ReLU(template_rs - 1 + estimated_mu + 1e-9) / (estimated_mu + 1e-9)
         ell_scale = template_mean_scale(template_ells)
         bdt_ells = bdt_ells / ell_scale
-        # bdt_ells = clip_weights(bdt_ells)
         if debug:
             #histogram the bdt r, ell weights separately in the SB, SR
             plt.figure()
@@ -472,8 +358,6 @@ def run_tests(
         bdt_ells = np.zeros_like(bdt_rs)
 
     
-
-
    
     # fall back to BDT-r when mu-hat is tiny or the ReLU clips every event (degenerate classifier)
     if np.any(bdt_ells > 0):
@@ -489,9 +373,6 @@ def run_tests(
             print(f"BDT-ell: All events clipped to zero weight, falling back to BDT-r")
         bdt_ell_t = bdt_r_t
         bdt_ell_info = bdt_r_info
-        # bdt_ell_t = poisson_t
-        # bdt_ell_info = poisson_info
-
 
 
     # E[w] and E[w^2] of the weights each test used, over the SR signal and SR background test events (y_test, sr_mask are in the row order of data_samples_test)
@@ -570,7 +451,6 @@ def run_single_toy(MU, TRIAL, N_lambdas = 5, N_kappas = 5, kmode = "fixed", skip
     return run_tests(data_samples, None, None, std_scaler, mm_scaler, true_B, N_lambdas, N_kappas, kmode, skip_bdt, fpr_grid, true_S, mode, oversample, TRIAL, seed=seed, debug=debug, test_frac=args.TEST_FRAC, data_labels=data_labels)
 
 
-import pickle
 
 def trial_path(trial):
     return f"{pickles_dir}/trial_B{background_tag}_MU{args.MU}_func{args.FIT_FUNC}_mode{args.MODE}_oversample{args.OVERSAMPLE}_nalpha{args.n_alphas}_testfrac{args.TEST_FRAC}_{trial}.pkl"
@@ -584,6 +464,7 @@ def trial_path(trial):
 if args.SINGLE_TRIAL_WITH_PLOTS:
 
     result = run_single_toy(MU, args.TRIAL_START, N_lambdas = n_lambdas, N_kappas = args.n_alphas, kmode = "fixed", skip_bdt = False, fpr_grid = FPR_GRID, debug=args.DEBUG)
+    os.makedirs(os.path.dirname(args.PLOT_FILE) or ".", exist_ok=True)
     np.savez(args.PLOT_FILE, **result["features"])
     print(f"Saved plot data to {args.PLOT_FILE}")
 
@@ -595,7 +476,7 @@ elif args.STAGE == "run":
             pickle.dump(result, f)
 
 
-    print(f"Saved {args.TRIAL_STOP - args.TRIAL_START} trial pickles to {plots_dir}/")
+    print(f"Saved {args.TRIAL_STOP - args.TRIAL_START} trial pickles to {pickles_dir}/")
 
 
 # ============================================================
@@ -611,18 +492,7 @@ elif args.STAGE == "consolidate":
     for TRIAL in tqdm(range(args.TRIAL_START, args.TRIAL_STOP), desc="Loading trials"):
         with open(trial_path(TRIAL), "rb") as f:
             result = pickle.load(f)
-        # Fix: trials where bdt_ell fell back to bdt_r (same object in pickle) should use Poisson instead
-        # bdt_ell_key = TEST_NAMES[8]
-        # bdt_r_key = TEST_NAMES[7]
-        # if bdt_ell_key in result and bdt_r_key in result and "Poisson" in result:
-        #     if result[bdt_ell_key] is result[bdt_r_key]:
-        #         poisson_copy = dict(result["Poisson"])
-        #         # kappa_per_bin is expected by consolidate_dicts; fill with NaN for fallback trials
-        #         ref_kpb = result[bdt_r_key].get("kappa_per_bin")
-        #         if ref_kpb is not None:
-        #             poisson_copy["kappa_per_bin"] = np.full_like(ref_kpb, np.nan)
-        #         result[bdt_ell_key] = poisson_copy
-        #         n_ell_fallback += 1
+
         for key in result:
             results_dict.setdefault(key, []).append(result[key])
     if n_ell_fallback > 0:
@@ -646,7 +516,6 @@ elif args.STAGE == "consolidate":
             continue
 
         test_info = results_dict[test_name][0]
-
         test_t_raw = results_dict_consolidated[test_name]["t"]
 
         # print the largest 4 test_t_raw values for debugging
@@ -678,32 +547,10 @@ elif args.STAGE == "consolidate":
         plt.savefig(f"{plots_dir}/{string}_mass.png")
         plt.close()
 
-        # # pull plot
-        # fig, ax = newplot("full", use_tex=use_tex)
-
-        # plt.axhline(0, color='black')
-        # plt.axhline(-1, color='grey')
-        # plt.axhline(1, color='grey')
-        # data_counts, _ = np.histogram(data_samples[:, 0], bins=bins)
-        # null_fit = fit_function(poisson_info["null_lambda_coeffs"], bin_centers)
-        # pull = (data_counts - null_fit) / np.sqrt(null_fit)
-        # pull_err = np.sqrt(data_counts) / np.sqrt(null_fit)
-        # plt.errorbar(bin_centers, pull,yerr=pull_err,fmt='o',)
-        # plt.xlabel('Mass [GeV]')
-        # plt.ylabel('pull')
-        # plt.savefig(f"{plots_dir}/{string}_pull")
-        # plt.close()
-
-        # total = len(pull)
-        # within_1sig = np.sum((pull >= -1) & (pull <= 1))
-        # within_2sig = np.sum((pull >= -2) & (pull <= 2))
-        # within_3sig = np.sum((pull >= -3) & (pull <= 3))
 
         # Test Stat
         fig, ax = newplot("full", use_tex=use_tex)
         plt.hist(test_t, bins = 100, histtype = 'stepfilled', color = 'gray', label = test_name, alpha = 0.5, density=True)
-        # plt.hist(results_dict_consolidated["BDT-$r$-Weights"]["t"], bins = 30, histtype = 'stepfilled', color = 'blue', label = "BDT-$r$-Weights", alpha = 0.5)
-        # plt.hist(results_dict_consolidated["BDT-$\ell$-Weights"]["t"], bins = 30, histtype = 'stepfilled', color = 'red', label = "BDT-$\ell$-Weights", alpha = 0.5)
         x = np.linspace(0, np.max(test_t), 300)
         plt.plot(x, chi2(1).pdf(x)*0.5, label="target")
         plt.axvline(signal**2 / background, color='red', linestyle='--', label=r"$S^2/B$" + f" = {signal**2 / background:.2f}")
@@ -719,7 +566,6 @@ elif args.STAGE == "consolidate":
         ax.step(t, y, where="post", label=test_name)
         x = np.linspace(0, np.max(test_t), 300)
         plt.plot(x, 0.5+chi2(1).cdf(x)*0.5, label="target")
-        #plt.yscale("log")
         plt.legend(title = r"$\mu =$" + f"{true_S / (true_S + true_B):.3f}")
         plt.savefig(f"{plots_dir}/{string}_cdf.png")
         plt.close()
@@ -736,10 +582,6 @@ elif args.STAGE == "consolidate":
             ofile.write("\nnull LL: " + str(test_info["null_m2L"]))
             ofile.write("\nalt LL: " + str(test_info["alt_m2L"]))
             ofile.write("\n")
-            # ofile.write(f"\nwithin 1sig: {within_1sig/total}")
-            # ofile.write(f"\nwithin 2sig: {within_2sig/total}")
-            # ofile.write(f"\nwithin 3sig: {within_3sig/total}")
-            # ofile.write(f"\ntotal: {total}")
             ofile.write(f"\nn_bad_t: {n_bad_t} / {N_TRIALS}")
             ofile.write(f"\ntest_t: {test_t[:10]}")
 

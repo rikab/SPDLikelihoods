@@ -18,6 +18,7 @@ def background_features(n, C, mode):
     return (r < 0.5).astype(float) * -1 + (r >= 0.5).astype(float) * 1
 
 
+# generate a toy dataset with Poisson counts per mass bin
 def generate(bin_info, B, S, C = 2, mode = 'binary'):
 
     bg_samples = []
@@ -35,6 +36,7 @@ def generate(bin_info, B, S, C = 2, mode = 'binary'):
         bg_samples.append(np.vstack([mass, xs]).T)
     bg_samples = np.vstack(bg_samples)
 
+    # signal draws in middle bins
     sg_samples = []
     for i in range(middle_bin_indices.shape[0]):
         bin_idx = middle_bin_indices[i]

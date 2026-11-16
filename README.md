@@ -10,7 +10,7 @@ Code for *Getting More Power from Bump Hunts for Free with Weights* by Rikab Gam
 pip install git+https://github.com/rikab/SPDLikelihoods
 ```
 
-or `pip install -e .` from a clone. The core needs only numpy and scipy; `pip install -e ".[bdt,lhco]"` adds what `run_toys.py` and `run_lhco.py` need.
+or `pip install -e .` from a clone. 
 
 ## Usage
 

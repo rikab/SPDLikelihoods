@@ -9,11 +9,11 @@ import pickle
 import numpy as np
 import tqdm
 
-from utils.stats import calc_test_statistic, calc_np_test_statistic, estimate_kappa, fpr_threshold, consolidate_dicts, ReLU
+from spdlikelihoods.stats import calc_test_statistic, calc_np_test_statistic, estimate_kappa, fpr_threshold, consolidate_dicts, ReLU
 
-from utils.toy_data import background_features, calc_r, generate, calc_ell, default_C
+from spdlikelihoods.toy_data import background_features, calc_r, generate, calc_ell, default_C
 
-from utils.bdt import bdt_scores, score_to_ratio
+from spdlikelihoods.bdt import bdt_scores, score_to_ratio
 
 # default run settings
 import scan_config

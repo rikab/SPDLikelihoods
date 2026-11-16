@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "SPDLikelihoods"
+version = "0.1.0"
+description = "Weighted binned likelihoods for bump hunts"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [
+    {name = "Rikab Gambhir"},
+    {name = "Radha Mastandrea"},
+    {name = "Jesse Thaler"},
+]
+dependencies = ["numpy", "scipy"]
+
+[project.optional-dependencies]
+bdt = ["xgboost", "scikit-learn", "matplotlib"]
+lhco = ["scikit-learn", "pyyaml"]
+
+[project.urls]
+Homepage = "https://github.com/rikab/SPDLikelihoods"
+
+[tool.setuptools]
+packages = ["spdlikelihoods"]

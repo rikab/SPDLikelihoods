@@ -20,3 +20,7 @@ scan_progress.py
 scan_status.sh
 fit_test_fraction.py
 local_config.py
+
+# pip install artifacts
+*.egg-info/
+build/

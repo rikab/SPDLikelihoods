@@ -4,13 +4,21 @@ Code for *Getting More Power from Bump Hunts for Free with Weights* by Rikab Gam
 
 ![LHCO median significance](thumbnail.png)
 
+## Installation
+
+```bash
+pip install git+https://github.com/rikab/SPDLikelihoods
+```
+
+or `pip install -e .` from a clone. The core needs only numpy and scipy; `pip install -e ".[bdt,lhco]"` adds what `run_toys.py` and `run_lhco.py` need.
+
 ## Usage
 
-The main workhorse is `calc_test_statistic` in `utils/stats.py`. It takes the events, per-event weights (`None` for the unweighted test), and the binning, and returns a test statistic with a dictionary of fit results:
+The main workhorse is `calc_test_statistic` in `spdlikelihoods/stats.py`. It takes the events, per-event weights (`None` for the unweighted test), and the binning, and returns a test statistic with a dictionary of fit results:
 
 ```python
 import numpy as np
-from utils.stats import calc_test_statistic
+from spdlikelihoods import calc_test_statistic
 
 # mock data (mass m , feature x) 
 background = np.random.uniform(-1, 1, (10000, 2))

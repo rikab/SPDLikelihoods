@@ -11,12 +11,12 @@ from rikabplotlib.plot_utils import newplot
 
 import argparse
 import pickle
-from utils.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold
+from spdlikelihoods.stats import calc_test_statistic, consolidate_dicts, estimate_kappa, per_bin_kappa, ReLU, fpr_threshold
 
-from utils.bdt import bdt_scores, score_to_ratio
-from utils.lhco import pull_total_data, pull_total_labels, generate_IAD_data, pull_standard_test_set
+from spdlikelihoods.bdt import bdt_scores, score_to_ratio
+from spdlikelihoods.lhco import pull_total_data, pull_total_labels, generate_IAD_data, pull_standard_test_set
 
-from utils.stats import poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, ATLAS_bkg_7, ATLAS_bkg_8, exp_poly_background
+from spdlikelihoods.stats import poly_background, ATLAS_bkg, ATLAS_bkg_2, ATLAS_bkg_3, ATLAS_bkg_4, ATLAS_bkg_5, ATLAS_bkg_6, ATLAS_bkg_7, ATLAS_bkg_8, exp_poly_background
 
 np.seterr(divide='ignore', over='ignore', invalid='ignore')
 

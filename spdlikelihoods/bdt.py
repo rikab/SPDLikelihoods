@@ -47,9 +47,10 @@ def bdt_scores(X_train, Y_train, X_val, Y_val, X_test, hyperparams_dict, X_templ
         if i_tree % 10 == 0:
             print("   Network number:", i_tree)
 
+        # XGBoost settings passed through from the hyperparameters
         xgb_keys = ["n_estimators", "max_depth", "max_leaves", "grow_policy", "learning_rate",
                     "min_split_loss", "max_delta_step", "subsample", "early_stopping_rounds",
-                    "sampling_method"]
+                    "sampling_method", "max_bin"]
         xgb_params = {k: hyperparams_dict[k] for k in xgb_keys if k in hyperparams_dict}
         bst_i = xgb.XGBClassifier(
                    **xgb_params,
